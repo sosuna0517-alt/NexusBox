@@ -22,8 +22,8 @@ double Profiler::MemMB()
     // UWP AppMemoryReport: usage vs the Dev Mode budget. Series X|S Dev Mode
     // builds get far more RAM than retail; we still guard against termination.
     auto report = winrt::Windows::System::MemoryManager::GetAppMemoryReport();
-    const uint64_t usage = report.TotalCommit();
-    const uint64_t limit = report.PeakCommitment();
+    const uint64_t usage = report.TotalCommitUsage();
+    const uint64_t limit = report.TotalCommitLimit();
     (void)limit;
     return (double)usage / (1024.0 * 1024.0);
 }
