@@ -1,5 +1,8 @@
 // Profiler.cpp
 #include "Profiler.h"
+// windows.h must come first: it defines the target architecture (_ARM64_/_AMD64_)
+// that profileapi.h / synchapi.h require.
+#include <windows.h>
 #include <winrt/Windows.System.h>
 #include <profileapi.h>
 #include <synchapi.h>
