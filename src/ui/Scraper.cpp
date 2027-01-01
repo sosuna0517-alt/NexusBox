@@ -64,7 +64,8 @@ std::wstring Scraper::PickCore(const std::wstring& system) const
 
 static std::wstring XmlTag(const std::string& xml, const std::string& tag)
 {
-    std::regex re("<" + tag + ">(.*?)</" + tag + ">");
+    // [\s\S] matches across newlines, unlike '.' in ECMAScript regexes.
+    std::regex re("<" + tag + ">([\\s\\S]*?)</" + tag + ">");
     std::smatch m;
     if (std::regex_search(xml, m, re)) {
         // Strip a CDATA wrapper if present.
@@ -92,7 +93,7 @@ Scraper::LoadGamelist(const std::wstring& root) const
             std::stringstream ss; ss << f.rdbuf();
             const std::string xml = ss.str();
             // Per-game <game> blocks: <path>, <name>, <image>, <desc>.
-            std::regex block("<game>(.*?)</game>");
+            std::regex block("<game>([\\s\\S]*?)</game>");
             for (std::sregex_iterator it(xml.begin(), xml.end(), block), end;
                  it != end; ++it)
             {
