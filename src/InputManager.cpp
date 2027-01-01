@@ -71,20 +71,28 @@ void InputManager::PollLoop()
     const DWORD kPollMs = 2;
     while (m_run)
     {
-        const auto pads = Gamepad::Gamepads();
-
         uint64_t seq = m_seq.load(std::memory_order_relaxed);
         m_seq.store(seq + 1, std::memory_order_relaxed);   // odd = writing
 
         int idx = 0;
-        const uint32_t count = pads.Size();
-        for (uint32_t i = 0; i < count; ++i)
+        try
         {
-            if (idx >= kMaxPads) break;
-            MapPad(pads.GetAt(i), m_state[idx]);
-            m_state[idx].player = idx;
-            ++idx;
+            const auto pads = Gamepad::Gamepads();
+            const uint32_t count = pads.Size();
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (idx >= kMaxPads) break;
+                // A pad can be unplugged between Size() and GetAt(); skip it.
+                try
+                {
+                    MapPad(pads.GetAt(i), m_state[idx]);
+                    m_state[idx].player = idx;
+                    ++idx;
+                }
+                catch (...) {}
+            }
         }
+        catch (...) {}   // device enumeration can fail while a pad hot-swaps
         for (; idx < kMaxPads; ++idx) m_state[idx] = PadState{};
 
         m_seq.store(seq + 2, std::memory_order_release);   // even = stable

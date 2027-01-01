@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <shlwapi.h>
+#include <cstring>   // wcsncpy_s, _wcsicmp
 #include <fstream>
 #include <sstream>
 #include <regex>
@@ -114,6 +115,8 @@ Scraper::LoadGamelist(const std::wstring& root) const
         {
             // Minimal hand-rolled scan (pure C++ hand-rolled; no external dependency):
             // expects a flat object: { "game.nes": {"title":"...", "image":"..."} }
+            std::stringstream js; js << f.rdbuf();
+            const std::string j = js.str();
             std::wstring jw(j.begin(), j.end());
             size_t pos = 0;
             while (true)
@@ -156,24 +159,20 @@ void Scraper::ScrapeLibraryAsync(std::vector<LibraryEntry>& library)
 {
     m_job = std::async(std::launch::async, [&library, this]
     {
-        // Group by parent folder to read each gamelist once.
-        std::unordered_map<std::wstring, size_t> byFolder;
+        // Cache each folder's gamelist so every entry in it is enriched.
+        std::unordered_map<std::wstring, std::unordered_map<std::wstring, Meta>> cache;
         for (size_t i = 0; i < library.size(); ++i)
         {
+            if (m_stop) return;
             wchar_t dir[MAX_PATH]; wcsncpy_s(dir, library[i].game.path.c_str(), MAX_PATH - 1);
             PathRemoveFileSpecW(dir);
-            byFolder[dir] = i;
-            // NOTE: real impl groups by dir first; scaffold touches each entry.
-        }
-        for (auto& [dir, idx] : byFolder)
-        {
-            if (m_stop) return;
-            auto meta = LoadGamelist(dir);
-            auto it = meta.find(PathFindFileNameW(library[idx].game.path.c_str()));
+            auto& meta = cache[dir];
+            if (meta.empty()) meta = LoadGamelist(dir);
+            auto it = meta.find(PathFindFileNameW(library[i].game.path.c_str()));
             if (it == meta.end()) continue;
-            if (!it->second.title.empty()) library[idx].displayName = it->second.title;
+            if (!it->second.title.empty()) library[i].displayName = it->second.title;
             if (!it->second.image.empty())
-                library[idx].boxartUv = "media:" + std::string(
+                library[i].boxartUv = "media:" + std::string(
                     it->second.image.begin(), it->second.image.end());
         }
     });

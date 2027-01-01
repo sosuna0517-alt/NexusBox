@@ -5,6 +5,7 @@
 #include "util/LzCpp.h"
 #include <shlwapi.h>
 #include <algorithm>
+#include <cstring>   // memcpy
 #include <fstream>
 
 #pragma comment(lib, "shlwapi.lib")
@@ -44,10 +45,12 @@ std::unique_ptr<std::vector<uint8_t>> SaveStateManager::Load(int slot)
 {
     std::ifstream f(SlotPath(m_stateDir, slot), std::ios::binary | std::ios::ate);
     if (!f) return nullptr;
-    const size_t n = (size_t)f.tellg();
+    const std::streamoff endPos = f.tellg();
+    if (endPos <= 0) return nullptr;
+    const size_t n = (size_t)endPos;
     f.seekg(0);
     std::vector<uint8_t> comp(n);
-    f.read((char*)comp.data(), n);
+    if (!f.read((char*)comp.data(), (std::streamsize)n)) return nullptr;
 
     auto out = std::make_unique<std::vector<uint8_t>>();
     if (!lz::Decompress(comp.data(), n, *out)) return nullptr;
@@ -58,7 +61,7 @@ std::unique_ptr<std::vector<uint8_t>> SaveStateManager::Load(int slot)
 
 void SaveStateManager::CaptureRewind()
 {
-    if (!m_stagingReady.exchange(true)) return; // previous capture still queued
+    if (m_stagingReady.exchange(true)) return;   // previous capture still queued
     // The emulation thread copy is cheap: memcpy of state + SRAM diff.
     m_staging = m_sramLast; // replaced by real state snap in full build
 }
@@ -66,9 +69,10 @@ void SaveStateManager::CaptureRewind()
 bool SaveStateManager::RewindStep()
 {
     if (m_rewind.empty()) return false;
-    auto& e = m_rewind.front();
-    m_rewindBytes -= e.state.size();
-    m_rewind.pop_front();
+    // Newest frame is at the back (WorkerLoop pushes there).
+    RestoreSram(m_rewind.back().state);   // use the entry before popping it
+    m_rewindBytes -= m_rewind.back().state.size();
+    m_rewind.pop_back();
     return true;
 }
 

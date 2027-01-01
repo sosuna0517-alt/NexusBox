@@ -92,7 +92,7 @@ void CoreEngine::Resume() { if (m_mode == Mode::Paused && m_hasGame) { if (m_aud
 void CoreEngine::ResetGame()
 {
     std::lock_guard lock(m_coreMutex);
-    if (m_hasGame) m_core.Reset();
+    if (m_hasGame) { m_core.Reset(); if (m_audio) m_audio->Clear(); }
 }
 
 // ------------------------------------------------------------------ emulation thread
@@ -107,6 +107,7 @@ void CoreEngine::EmulationLoop()
     {
         if (m_mode != Mode::Running) { Sleep(5); next = clock::now(); continue; }
 
+        double frameFps = 60.0;
         {
             std::lock_guard lock(m_coreMutex);
             if (!m_hasGame || m_mode != Mode::Running) continue;
@@ -127,6 +128,7 @@ void CoreEngine::EmulationLoop()
             m_profiler.BeginCpu();
             m_core.RunFrame();
             m_profiler.EndCpu();
+            frameFps = m_core.GetAvInfo().fps;
 
             // 3) Hand the new frame to the renderer (copied; UI thread presents)
             if (m_core.ConsumeNewFrame())
@@ -137,7 +139,7 @@ void CoreEngine::EmulationLoop()
         }
 
         // 4) Pace to the core's frame rate (fast-forward runs uncapped up to 4x).
-        const double fps = std::clamp(m_core.GetAvInfo().fps, 10.0, 240.0) * (m_fastForward ? 4.0 : 1.0);
+        const double fps = std::clamp(frameFps, 10.0, 240.0) * (m_fastForward ? 4.0 : 1.0);
         next += duration_cast<clock::duration>(duration<double>(1.0 / fps));
         auto now = clock::now();
         if (next > now)

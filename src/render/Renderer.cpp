@@ -310,7 +310,8 @@ void Renderer::DrawVideo()
         const float mult = std::max(1.0f, std::floor(dh / (float)m_texH));
         dh = mult * (float)m_texH;
         dw = dh * aspect;
-        if (dw > W) { dw = W; }
+        if (dw > W) { dw = W; dh = W / aspect; }   // keep aspect when clamped
+        if (dh > H) { dh = H; dw = H * aspect; }
     }
     D3D12_VIEWPORT vp{ (W - dw) * 0.5f, (H - dh) * 0.5f, dw, dh, 0.0f, 1.0f };
     D3D12_RECT sc{ 0, 0, (LONG)m_width, (LONG)m_height };

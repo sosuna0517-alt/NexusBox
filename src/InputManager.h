@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <functional>
 
+// Include order: Foundation + Collections must come before Gaming.Input,
+// otherwise the consumer templates (Size/GetAt) are seen undefined.
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Gaming.Input.h>
 
 namespace nb {

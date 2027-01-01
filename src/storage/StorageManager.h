@@ -8,6 +8,8 @@
 #include <vector>
 #include <functional>
 
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Devices.Enumeration.h>
 

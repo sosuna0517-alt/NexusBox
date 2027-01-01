@@ -13,8 +13,14 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <filesystem>
 #include <system_error>
+#include <cwchar>
+#include <string.h>   // _wcsicmp
 
 namespace fs = std::filesystem;
+using winrt::Windows::Devices::Enumeration::DeviceClass;
+using winrt::Windows::Devices::Enumeration::DeviceInformation;
+using winrt::Windows::Devices::Enumeration::DeviceInformationUpdate;
+using winrt::Windows::Devices::Enumeration::DeviceWatcher;
 
 
 
@@ -44,7 +50,8 @@ std::wstring StorageManager::CoresDir()  const
 {
     // Prefer an external core dir on D: (Xbox internal storage is tiny);
     // fall back to the packaged install.
-    if (fs::exists(L"D:\\nexusbox\\cores")) return L"D:\\nexusbox\\cores";
+    std::error_code ec;
+    if (fs::exists(L"D:\\nexusbox\\cores", ec) && !ec) return L"D:\\nexusbox\\cores";
     return m_localDir + L"\\cores";
 }
 
@@ -69,7 +76,8 @@ std::vector<StorageManager::GameEntry> StorageManager::ScanLibrary()
     // Walk every mounted removable root + the local folder; parse gamelist.xml
     // or gamelist.json when present (EmulationStation-compatible format).
     std::vector<std::wstring> roots;
-    if (fs::exists(L"D:\\roms")) roots.push_back(L"D:\\roms");
+    std::error_code ec0;
+    if (fs::exists(L"D:\\roms", ec0) && !ec0) roots.push_back(L"D:\\roms");
     // Isolated-storage ROMs (copied via the dashboard UI) also count.
     roots.push_back(m_localDir + L"\\roms");
 

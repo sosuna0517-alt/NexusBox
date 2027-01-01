@@ -39,10 +39,10 @@ endif()
 # in-repo (src/ui/Scraper.cpp uses a hand-rolled reader; src/util/LzCpp.cpp
 # provides state compression). The dashboard UI is built in C++ directly.
 
-file(GLOB NEXUSBOX_ASSETS ${CMAKE_CURRENT_SOURCE_DIR}/NexusBox/Assets/*.png)
+file(GLOB NEXUSBOX_ASSETS ${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.png)
 # libretro cores (UWP x64 builds) placed in ./cores are packaged into the app.
 file(GLOB NEXUSBOX_CORES ${CMAKE_CURRENT_SOURCE_DIR}/cores/*.dll)
-set(NEXUSBOX_PACKAGE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/NexusBox/Package.appxmanifest
+set(NEXUSBOX_PACKAGE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/Package.appxmanifest
     ${NEXUSBOX_ASSETS} ${NEXUSBOX_CORES})
 
 # HLSL compiled at build time by FXC into headers (no runtime shader compiler).
@@ -79,7 +79,7 @@ add_executable(NexusBox WIN32
     ${NEXUSBOX_SHADERS}
     ${NEXUSBOX_PACKAGE_FILES}
 )
-# Not built yet (unfinished): src/net, src/netplay, src/save, src/storage, src/ui/Scraper.
+# Not built yet (unfinished): src/net, src/save, src/storage, src/ui/Scraper.
 # Mark assets/cores as package content so the VS generator places them in the .appx
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_CONTENT 1)
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_LOCATION "Assets")

@@ -11,10 +11,22 @@ namespace nb {
 class MemoryBudget
 {
 public:
-    static uint64_t Usage()  { return winrt::Windows::System::AppMemoryReport().TotalCommit(); }
-    static uint64_t Budget() { return winrt::Windows::System::AppMemoryReport().PeakCommitment(); }
+    // AppMemoryReport is a winrt struct obtained from MemoryManager; its
+    // properties are TotalCommitUsage / TotalCommitLimit.
+    static uint64_t Usage()
+    {
+        return winrt::Windows::System::MemoryManager::GetAppMemoryReport().TotalCommitUsage();
+    }
+    static uint64_t Budget()
+    {
+        return winrt::Windows::System::MemoryManager::GetAppMemoryReport().TotalCommitLimit();
+    }
 
-    static bool Pressure()   { return Usage() > Budget() * 85 / 100; }
+    static bool Pressure()
+    {
+        const uint64_t budget = Budget();
+        return budget > 0 && Usage() > budget * 85 / 100;
+    }
 };
 
 } // namespace nb

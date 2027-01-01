@@ -20,23 +20,23 @@ A high-performance, fully native C++ emulator frontend and multi-core runtime fo
 ## Layout
 
 ```
-NexusBox/
-  CMakeLists.txt                  # UWP-aware CMake (VS2022 generator)
-  NexusBox/Package.appxmanifest   # capabilities: broadFileSystemAccess, extendedExecutionUnconstrained, removableStorage
-  src/
-    App.h / App.cpp               # WinRT lifecycle, susp/resume, swapchain bootstrap
-    CoreEngine.h / CoreEngine.cpp # deterministic 60/120Hz emulation dispatch loop
-    InputManager.h / .cpp         # controller polling thread, remap, deadzones, hotkeys
-    render/Renderer.*             # D3D12 pipeline, scaling, post-processing
-    render/Shaders/*.hlsl         # scanline / integer-scale example shaders
-    audio/AudioEngine.*           # XAudio2 ring-buffer voice
-    core/RetroCoreLoader.*        # libretro symbol binding + memory arenas
-    save/SaveStateManager.*       # LZ77 states (src/util/LzCpp.cpp), async autosave, rewind
-    storage/StorageManager.*      # IsolatedStorage + removable USB ROM mounts
-    net/Netplay.*                 # rollback netplay foundation
-    util/Profiler.h               # frametime/mem/latency counters for the OSD
-    util/MemoryBudget.h           # Dev Mode RAM budget guard
+CMakeLists.txt                    # UWP-aware CMake (VS2022 / VS2026 generator)
+Package.appxmanifest              # capabilities: broadFileSystemAccess, extendedExecutionUnconstrained, removableStorage
+Assets/                           # app tile, splash and store images
+src/
+  App.h / App.cpp                 # WinRT lifecycle, susp/resume, swapchain bootstrap
+  CoreEngine.h / CoreEngine.cpp   # deterministic 60/120Hz emulation dispatch loop
+  InputManager.h / .cpp           # controller polling thread, remap, deadzones, hotkeys
+  render/Renderer.*               # D3D12 pipeline, scaling, post-processing
+  render/Shaders/*.hlsl           # scanline / integer-scale example shaders
+  audio/AudioEngine.*             # XAudio2 ring-buffer voice
+  core/RetroCoreLoader.*          # libretro symbol binding + memory arenas
+  save/SaveStateManager.*         # LZ77 states (src/util/LzCpp.cpp), async autosave, rewind
+  storage/StorageManager.*        # IsolatedStorage + removable USB ROM mounts
+  net/Netplay.*                   # rollback netplay foundation
   ui/ (dashboard + overlay)       # see src/ui/README for the planned modules
+  util/Profiler.h                 # frametime/mem/latency counters for the OSD
+  util/MemoryBudget.h             # Dev Mode RAM budget guard
 ```
 
 ## Building

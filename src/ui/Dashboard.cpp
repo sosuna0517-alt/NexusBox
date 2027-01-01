@@ -9,6 +9,7 @@
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Storage.h>
 #include <algorithm>
+#include <cfloat>
 #include <cwctype>
 #include <filesystem>
 #include <map>

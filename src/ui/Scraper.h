@@ -6,6 +6,7 @@
 #include <vector>
 #include <unordered_map>
 #include <future>
+#include <atomic>
 
 #include "storage/StorageManager.h"
 #include "ui/Dashboard.h"
@@ -24,12 +25,18 @@ public:
     struct Meta { std::wstring title, image, desc; };
     std::unordered_map<std::wstring, Meta> LoadGamelist(const std::wstring& root) const;
 
+    struct LibraryEntry
+    {
+        GameEntry    game;
+        std::wstring displayName;
+        std::string  boxartUv;
+    };
+
     // Kick off async scraping: fills displayName / boxartUv on the entries.
     void ScrapeLibraryAsync(std::vector<LibraryEntry>& library);
     void Shutdown();
 
 private:
-    struct LibraryEntry;
     std::future<void> m_job;
     std::atomic<bool> m_stop{ false };
 };

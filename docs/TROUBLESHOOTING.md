@@ -60,4 +60,4 @@ found, and every CMake compiler test fails at the manifest step.
 
 - `broadFileSystemAccess` and `extendedExecutionUnconstrained` are restricted
   capabilities; for sideload testing you may need to strip them from
-  `NexusBox/Package.appxmanifest` (see docs/BUILD_XBOX.md).
+  `Package.appxmanifest` (see docs/BUILD_XBOX.md).

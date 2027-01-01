@@ -36,6 +36,7 @@ const uint8_t* GetVarint(const uint8_t* p, const uint8_t* end, uint64_t& v)
     v = 0; int shift = 0;
     while (p < end)
     {
+        if (shift > 63) return nullptr;   // overflow / malformed
         uint8_t b = *p++;
         v |= (uint64_t)(b & 0x7F) << shift;
         if (!(b & 0x80)) return p;
@@ -131,10 +132,12 @@ std::vector<uint8_t> Compress(const uint8_t* data, size_t size)
 bool Decompress(const uint8_t* data, size_t size, std::vector<uint8_t>& out)
 {
     out.clear();
-    if (size < 8 || std::memcmp(data, "NZB1", 4) != 0) return false;
+    if (!data || size < 8 || std::memcmp(data, "NZB1", 4) != 0) return false;
 
-    uint64_t orig = 0;
+    uint32_t orig = 0;
     std::memcpy(&orig, data + 4, 4);
+    constexpr uint32_t kMaxDecompressed = 256u << 20;   // reject corrupt headers
+    if (orig > kMaxDecompressed) return false;
     out.resize((size_t)orig);
 
     const uint8_t* p = data + 8;
@@ -146,10 +149,11 @@ bool Decompress(const uint8_t* data, size_t size, std::vector<uint8_t>& out)
         uint64_t litLen = 0;
         p = GetVarint(p, end, litLen);
         if (!p) return false;
-        if ((size_t)litLen > out.size() - o) return false;   // overflow guard
+        if (litLen > (uint64_t)(out.size() - o)) return false;    // output overflow
+        if ((uint64_t)(end - p) < litLen) return false;           // truncated stream
         std::memcpy(out.data() + o, p, (size_t)litLen);
         p += litLen;
-        o += litLen;
+        o += (size_t)litLen;
 
         uint64_t matchLenM4 = 0;
         p = GetVarint(p, end, matchLenM4);
@@ -161,6 +165,7 @@ bool Decompress(const uint8_t* data, size_t size, std::vector<uint8_t>& out)
         p += 2;
         if (off == 0 || off > o) return false;               // invalid back-ref
 
+        if (matchLenM4 - 1 > (uint64_t)(out.size() - o)) return false;   // overflow guard
         const size_t len = (size_t)(matchLenM4 - 1) + kMinMatch;
         if (len > out.size() - o) return false;
         // Byte-wise copy (overlapping matches allowed, LZ77 semantics).
