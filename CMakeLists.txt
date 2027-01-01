@@ -74,12 +74,13 @@ add_executable(NexusBox WIN32
     src/audio/AudioEngine.cpp
     src/core/RetroCoreLoader.cpp
     src/ui/Dashboard.cpp
+    src/save/SaveStateManager.cpp
     src/util/LzCpp.cpp
     src/util/Profiler.cpp
     ${NEXUSBOX_SHADERS}
     ${NEXUSBOX_PACKAGE_FILES}
 )
-# Not built yet (unfinished): src/net, src/save, src/storage, src/ui/Scraper.
+# Not built yet (unfinished): src/net, src/storage, src/ui/Scraper.
 # Mark assets/cores as package content so the VS generator places them in the .appx
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_CONTENT 1)
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_LOCATION "Assets")

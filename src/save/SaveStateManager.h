@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 #include <deque>
+#include <mutex>
+#include <chrono>
 
 #include <windows.h>
 #include <string>
@@ -19,29 +21,42 @@ namespace nb {
 class SaveStateManager
 {
 public:
-    void Initialize(const MemoryMap& mem);
+    SaveStateManager();
+    ~SaveStateManager();
+
+    // stateDir is the game's save folder (created when missing). It holds
+    // sram.nxs (auto-saved SRAM) and state.slotN.nxs (save-state slots).
+    bool Initialize(const MemoryMap& mem, const std::wstring& stateDir);
+    void Shutdown();                    // stop the worker thread
 
     bool Save(int slot, std::vector<uint8_t> state);       // synchronous, user-invoked
     std::unique_ptr<std::vector<uint8_t>> Load(int slot);  // returns null if absent
+
+    // SRAM persistence.
+    void LoadSram();                    // restore sram.nxs into core memory, if present
+    void FlushNow();                    // synchronous SRAM write; worker keeps running
+    void FlushAll();                    // synchronous SRAM write, then stop the worker
 
     void CaptureRewind();               // emulation thread: snap current state
     bool RewindStep();                  // pops the newest rewind frame (deserialize)
     void SetRewindBudgetMB(size_t mb)   { m_rewindBudgetBytes = mb << 20; }
 
-    void FlushAll();                    // synchronous SRAM + pending auto-save
     void SetAutoSaveIntervalSec(float s){ m_autoSaveInterval = s; }
 
 private:
     void WorkerLoop();
     void QueueAutoSave();
+    void PersistSram(bool onlyIfChanged);
     void SnapshotSram(std::vector<uint8_t>& out);
     void RestoreSram(const std::vector<uint8_t>& in);
+    bool WriteStateFile(const std::wstring& path, const std::vector<uint8_t>& packed);
+    std::wstring SlotPath(int slot) const;
 
     struct MemoryMap m_mem{};
     std::vector<uint8_t> m_sramLast;              // dirty-detection baseline
 
     struct RewindEntry { std::vector<uint8_t> state; };
-    std::deque<RewindEntry> m_rewind;             // newest back? newest front
+    std::deque<RewindEntry> m_rewind;             // newest at the back
     size_t m_rewindBudgetBytes = 64u << 20;       // default 64MB ring
     size_t m_rewindBytes = 0;
 
@@ -51,7 +66,9 @@ private:
     std::thread       m_worker;
     std::atomic<bool> m_run{ false };
     float             m_autoSaveInterval = 30.0f;
+    std::chrono::steady_clock::time_point m_lastAutoSave{};
     std::wstring      m_stateDir;
+    std::mutex        m_ioMutex;                  // serializes state-file writes
 };
 
 } // namespace nb

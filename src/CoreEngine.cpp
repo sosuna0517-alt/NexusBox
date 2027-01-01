@@ -3,7 +3,6 @@
 #include "render/Renderer.h"
 #include "InputManager.h"
 #include "audio/AudioEngine.h"
-#include "util/LzCpp.h"
 
 #include <windows.h>
 #include <winrt/Windows.Foundation.h>
@@ -12,8 +11,6 @@
 #include <chrono>
 #include <filesystem>
 #include <cmath>
-#include <fstream>
-#include <iterator>
 
 namespace fs = std::filesystem;
 using namespace std::chrono;
@@ -68,7 +65,9 @@ bool CoreEngine::LoadGame(const std::wstring& corePath, const std::wstring& romP
     m_gameTitle = fs::path(romPath).stem().wstring();
     m_coreName  = m_core.LibraryName();
     m_audio->Configure((uint32_t)std::lround(m_core.AudioRate()));
-    LoadSram();
+    // Per-game save folder: sram.nxs + state.slotN.nxs. If it cannot be
+    // created, the game still runs, but saving returns an error message.
+    m_states.Initialize(m_core.GetMemoryMap(), SavesDir() + L"\\" + m_gameTitle);
 
     m_hasGame = true;
     m_mode = Mode::Running;
@@ -78,7 +77,8 @@ bool CoreEngine::LoadGame(const std::wstring& corePath, const std::wstring& romP
 void CoreEngine::UnloadGame()
 {
     std::lock_guard lock(m_coreMutex);
-    if (m_hasGame) SaveSram();
+    // Flush SRAM before the core unloads: the memory map points into it.
+    m_states.FlushAll();
     m_mode = Mode::Dashboard;
     m_hasGame = false;
     m_core.Unload();
@@ -160,36 +160,13 @@ void CoreEngine::EmulationLoop()
 
 // ------------------------------------------------------------------ saves
 
-std::wstring CoreEngine::SramPath() const  { return SavesDir() + L"\\" + m_gameTitle + L".srm"; }
-std::wstring CoreEngine::StatePath(int slot) const
-{ return SavesDir() + L"\\" + m_gameTitle + L".state" + std::to_wstring(slot); }
-
-void CoreEngine::LoadSram()
-{
-    const MemoryMap mem = m_core.GetMemoryMap();
-    if (!mem.sram || !mem.sramSize) return;
-    std::ifstream f(SramPath(), std::ios::binary);
-    if (f) f.read((char*)mem.sram, (std::streamsize)mem.sramSize);
-}
-
-void CoreEngine::SaveSram()
-{
-    const MemoryMap mem = m_core.GetMemoryMap();
-    if (!mem.sram || !mem.sramSize) return;
-    std::ofstream f(SramPath(), std::ios::binary | std::ios::trunc);
-    if (f) f.write((const char*)mem.sram, (std::streamsize)mem.sramSize);
-}
-
 bool CoreEngine::SaveState(int slot, std::wstring& message)
 {
     std::lock_guard lock(m_coreMutex);
     if (!m_hasGame) { message = L"No game running."; return false; }
     const auto state = m_core.Serialize();
     if (state.empty()) { message = L"This core does not support save states."; return false; }
-    const auto packed = lz::Compress(state);
-    std::ofstream f(StatePath(slot), std::ios::binary | std::ios::trunc);
-    if (!f) { message = L"Could not write the save state file."; return false; }
-    f.write((const char*)packed.data(), (std::streamsize)packed.size());
+    if (!m_states.Save(slot, state)) { message = L"Could not write the save state file."; return false; }
     message = L"Saved state to slot " + std::to_wstring(slot) + L".";
     return true;
 }
@@ -198,11 +175,9 @@ bool CoreEngine::LoadState(int slot, std::wstring& message)
 {
     std::lock_guard lock(m_coreMutex);
     if (!m_hasGame) { message = L"No game running."; return false; }
-    std::ifstream f(StatePath(slot), std::ios::binary);
-    if (!f) { message = L"Slot " + std::to_wstring(slot) + L" is empty."; return false; }
-    std::vector<uint8_t> packed((std::istreambuf_iterator<char>(f)), {});
-    std::vector<uint8_t> state;
-    if (!lz::Decompress(packed, state) || !m_core.Deserialize(state))
+    auto state = m_states.Load(slot);
+    if (!state) { message = L"Slot " + std::to_wstring(slot) + L" is empty."; return false; }
+    if (!m_core.Deserialize(*state))
     { message = L"The save state could not be loaded."; return false; }
     message = L"Loaded state from slot " + std::to_wstring(slot) + L".";
     return true;
@@ -212,7 +187,7 @@ void CoreEngine::PrepareForSuspension()
 {
     Pause();
     std::lock_guard lock(m_coreMutex);
-    if (m_hasGame) SaveSram();
+    if (m_hasGame) m_states.FlushNow();
 }
 
 void CoreEngine::OnResume()

@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "core/RetroCoreLoader.h"
+#include "save/SaveStateManager.h"
 #include "util/Profiler.h"
 
 namespace nb {
@@ -58,15 +59,12 @@ public:
 
 private:
     void EmulationLoop();
-    void LoadSram();
-    void SaveSram();
-    std::wstring StatePath(int slot) const;
-    std::wstring SramPath() const;
 
     Renderer*                     m_renderer = nullptr;
     InputManager*                 m_input = nullptr;
     std::unique_ptr<AudioEngine>  m_audio;
     RetroCoreLoader               m_core;
+    SaveStateManager              m_states;
     Profiler                      m_profiler;
     std::mutex                    m_coreMutex;
 
