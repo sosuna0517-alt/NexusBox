@@ -1,16 +1,14 @@
 #pragma once
-// StorageManager.h — UWP isolated storage + removable USB ROM drives.
-// - IsolatedStorage: ApplicationData::Current().LocalFolder() for saves/config.
-// - RemovableDevices: KnownFolders::RemovableDevices() enumeration with
-//   auto-mount (DeviceWatcher) for NTFS/exFAT USB drives plugged into the Xbox.
-// - broadFileSystemAccess lets us read arbitrary paths on D: (external HDD).
+// StorageManager.h — app-local folders and removable USB drive watcher.
+// - Isolated storage: ApplicationData::Current().LocalFolder() for saves/config.
+// - RemovableDevices DeviceWatcher sets a rescan flag when a USB drive is
+//   inserted or removed; the UI thread polls it (no UI work on the watcher thread).
 #include <string>
 #include <vector>
-#include <functional>
+#include <atomic>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
-#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Devices.Enumeration.h>
 
 namespace nb {
@@ -18,36 +16,28 @@ namespace nb {
 class StorageManager
 {
 public:
+    ~StorageManager() { Shutdown(); }
+
     void Initialize();
+    void Shutdown();
 
     // Canonical locations
-    std::wstring SystemDir() const;      //  BIOS/firmware: <local>\system
-    std::wstring SavesDir()  const;      //  SRAM/states:  <local>\saves
-    std::wstring ConfigPath()const;      //  nexusbox.json
-    std::wstring CoresDir()  const;      //  D:\nexusbox\cores (external preferred)
+    std::wstring SystemDir() const;      // BIOS/firmware: <local>\system
+    std::wstring SavesDir()  const;      // SRAM/states:  <local>\saves
+    std::wstring LocalDir()  const;
 
-    // Removable device watch: fires when a USB ROM drive is inserted/ejected.
-    void SetOnDriveMounted(std::function<void(std::wstring const& path)> cb);
-    void SetOnDriveRemoved(std::function<void(std::wstring const& path)> cb);
+    // Every ROM root that exists: <local>\roms, then D:\roms .. G:\roms.
+    std::vector<std::wstring> RomRoots() const;
 
-    // Build the ROM library index from all mounted sources (gamelist.xml/JSON).
-    struct GameEntry
-    {
-        std::wstring path;          // full path to the ROM
-        std::wstring name;          // display title
-        std::wstring coreHint;      // libretro core id
-        std::wstring boxartPath;    // local box art cache, if scraped
-    };
-    std::vector<GameEntry> ScanLibrary();
+    // True once after a USB drive was inserted or removed.
+    bool TakeRescanRequest() { return m_rescan.exchange(false); }
 
 private:
     void StartDeviceWatcher();
-    winrt::Windows::Foundation::IAsyncOperation<winrt::Windows::Storage::StorageFolder>
-        ResolveRemovableRootAsync();
 
     std::wstring m_localDir;
     winrt::Windows::Devices::Enumeration::DeviceWatcher m_watcher{ nullptr };
-    std::function<void(std::wstring const&)> m_onMounted, m_onRemoved;
+    std::atomic<bool> m_rescan{ false };
 };
 
 } // namespace nb

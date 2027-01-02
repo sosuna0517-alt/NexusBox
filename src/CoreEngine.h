@@ -47,6 +47,10 @@ public:
     void PrepareForSuspension();
     void OnResume();
 
+    // Core options of the loaded core (snapshot) and value changes.
+    std::vector<CoreOption> CoreOptions();
+    bool SetCoreOption(size_t index, int valueIndex);
+
     std::string CoreName() const { return m_coreName; }
     std::wstring GameTitle() const { return m_gameTitle; }
     Profiler& Profile() { return m_profiler; }
@@ -67,6 +71,7 @@ private:
     SaveStateManager              m_states;
     Profiler                      m_profiler;
     std::mutex                    m_coreMutex;
+
 
     std::atomic<Mode>             m_mode{ Mode::Dashboard };
     std::atomic<bool>             m_hasGame{ false };

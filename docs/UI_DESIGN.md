@@ -18,9 +18,9 @@
 | Overlay | L3+R3 (or B in game) | L3+R3 / Resume |
 
 ## Overlay features
-Save/load state slots, rewind toggle, fast-forward slider (1x-8x), live
-frametime/FPS/memory/latency readout, shader picker (wired to
-`Renderer::SetPostChain`), core options (plumbed via retro_environment).
+Save/load state slots, fast-forward toggle (4x), core options (libretro
+variables), live FPS readout, reset, quit. Rewind, shader picker and playtime
+stats are planned but not implemented.
 
 ## Data model
 Library entries are filled by `StorageManager::ScanLibrary` (filesystem walk),

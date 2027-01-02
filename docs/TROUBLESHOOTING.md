@@ -61,3 +61,23 @@ found, and every CMake compiler test fails at the manifest step.
 - `broadFileSystemAccess` and `extendedExecutionUnconstrained` are restricted
   capabilities; for sideload testing you may need to strip them from
   `Package.appxmanifest` (see docs/BUILD_XBOX.md).
+
+## "Could not load core ... error 126" or "No core installed"
+
+- Cores must be UWP x64 builds placed in the package `cores/` folder. The app
+  cannot load DLLs from `D:\nexusbox\cores` or other external folders.
+- After adding a core DLL to `cores/`, re-run CMake configure so the file is
+  added to the Visual Studio project, then rebuild and redeploy.
+- Desktop Windows cores will not load on Xbox.
+
+## A core option change does nothing
+
+- Some cores read an option only at game start or after a reset. Change the
+  option, then use **Reset game** in the in-game menu.
+- Values are saved to `LocalState\config\<core>.cfg`.
+
+## Box art does not show
+
+- Images must exist on disk at the path given in `<image>` in `gamelist.xml`,
+  relative to the gamelist folder. PNG and JPEG are supported.
+- Press **Rescan** in the library after adding a gamelist.

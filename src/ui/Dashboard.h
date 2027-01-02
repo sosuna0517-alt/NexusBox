@@ -7,6 +7,8 @@
 #include <cstdint>
 
 #include "InputManager.h"
+#include "storage/StorageManager.h"
+#include "ui/Scraper.h"
 
 struct ImDrawData;
 
@@ -19,12 +21,13 @@ struct GameEntry
     std::wstring title;
     std::wstring system;
     std::vector<std::wstring> cores;   // candidate core DLL names, in preference order
+    std::wstring artPath;              // box art from gamelist.xml, if found
 };
 
 class Dashboard
 {
 public:
-    enum class Screen { Library, Settings, InGameMenu, Hidden };
+    enum class Screen { Library, Settings, InGameMenu, CoreOptions, Hidden };
 
     bool Initialize(Renderer* renderer, CoreEngine* engine);
     void Shutdown();
@@ -41,6 +44,7 @@ private:
     void DrawLibrary();
     void DrawSettings();
     void DrawInGameMenu();
+    void DrawCoreOptions();
     void DrawToast(float dt);
     void Launch(const GameEntry& g);
     void Toast(const std::wstring& msg, float seconds = 5.0f);
@@ -48,6 +52,8 @@ private:
 
     Renderer*   m_renderer = nullptr;
     CoreEngine* m_engine = nullptr;
+    StorageManager m_storage;
+    Scraper     m_scraper;
     Screen      m_screen = Screen::Library;
     std::vector<GameEntry> m_games;
     std::vector<std::wstring> m_scannedDirs;

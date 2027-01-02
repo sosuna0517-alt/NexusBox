@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <wincodec.h>
 
 #ifdef NEXUSBOX_HAS_IMGUI
 #include "imgui.h"
@@ -61,7 +62,7 @@ bool Renderer::CreateDevice()
 
     D3D12_DESCRIPTOR_HEAP_DESC sh{};
     sh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    sh.NumDescriptors = 2;
+    sh.NumDescriptors = kSrvCount;
     sh.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(m_device->CreateDescriptorHeap(&sh, IID_PPV_ARGS(&m_srvHeap)))) return false;
     m_srvStride = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -451,6 +452,86 @@ void Renderer::DrawImGui(ImDrawData* dd)
 #else
     (void)dd;
 #endif
+}
+
+// ------------------------------------------------------------------ box art
+
+static bool DecodeImageFile(const std::wstring& path, std::vector<uint8_t>& pixels, UINT& w, UINT& h)
+{
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&factory)))) return false;
+    ComPtr<IWICBitmapDecoder> decoder;
+    if (FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                   WICDecodeMetadataCacheOnLoad, &decoder))) return false;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(decoder->GetFrame(0, &frame))) return false;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(factory->CreateFormatConverter(&conv))) return false;
+    if (FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA,
+                                WICBitmapDitherTypeNone, nullptr, 0.0,
+                                WICBitmapPaletteTypeCustom))) return false;
+    if (FAILED(conv->GetSize(&w, &h)) || !w || !h) return false;
+    pixels.resize((size_t)w * h * 4);
+    if (FAILED(conv->CopyPixels(nullptr, w * 4, (UINT)pixels.size(), pixels.data()))) return false;
+    return true;
+}
+
+void* Renderer::TextureId(const std::wstring& path)
+{
+    if (path.empty() || !m_ok || !m_srvHeap) return nullptr;
+    const UINT64 heapBase = m_srvHeap->GetGPUDescriptorHandleForHeapStart().ptr;
+    auto it = m_imageSlots.find(path);
+    if (it != m_imageSlots.end())
+        return it->second == 0 ? nullptr : (void*)(heapBase + (UINT64)it->second * m_srvStride);
+    if (m_nextSrv >= kSrvCount) { m_imageSlots[path] = 0; return nullptr; }
+
+    std::vector<uint8_t> pixels;
+    UINT w = 0, h = 0;
+    if (!DecodeImageFile(path, pixels, w, h)) { m_imageSlots[path] = 0; return nullptr; }
+
+    auto tex = CreateTexture(w, h, DXGI_FORMAT_R8G8B8A8_UNORM);
+    const UINT64 rowPitch = ((UINT64)w * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~(UINT64)(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    auto upload = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, rowPitch * h, D3D12_RESOURCE_STATE_GENERIC_READ);
+    if (!tex || !upload) { m_imageSlots[path] = 0; return nullptr; }
+
+    uint8_t* mapped = nullptr;
+    D3D12_RANGE noRead{ 0, 0 };
+    if (FAILED(upload->Map(0, &noRead, (void**)&mapped))) { m_imageSlots[path] = 0; return nullptr; }
+    for (UINT y = 0; y < h; ++y)
+        std::memcpy(mapped + rowPitch * y, pixels.data() + (size_t)y * w * 4, (size_t)w * 4);
+    upload->Unmap(0, nullptr);
+
+    m_alloc->Reset();
+    m_cmd->Reset(m_alloc.Get(), nullptr);
+    Transition(tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION dst{}; dst.pResource = tex.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION src{}; src.pResource = upload.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    src.PlacedFootprint.Footprint.Width = w;
+    src.PlacedFootprint.Footprint.Height = h;
+    src.PlacedFootprint.Footprint.Depth = 1;
+    src.PlacedFootprint.Footprint.RowPitch = (UINT)rowPitch;
+    m_cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    Transition(tex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_cmd->Close();
+    ID3D12CommandList* lists[] = { m_cmd.Get() };
+    m_queue->ExecuteCommandLists(1, lists);
+    WaitForGpu();
+
+    const UINT slot = m_nextSrv++;
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    D3D12_CPU_DESCRIPTOR_HANDLE hd = m_srvHeap->GetCPUDescriptorHandleForHeapStart();
+    hd.ptr += (SIZE_T)slot * m_srvStride;
+    m_device->CreateShaderResourceView(tex.Get(), &sv, hd);
+
+    m_imageTextures.push_back(tex);
+    m_imageSlots[path] = slot;
+    return (void*)(heapBase + (UINT64)slot * m_srvStride);
 }
 
 // ------------------------------------------------------------------ frame

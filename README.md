@@ -8,14 +8,16 @@ A high-performance, fully native C++ emulator frontend and multi-core runtime fo
 | Subsystem | Implementation |
 |---|---|
 | Language | C++20, `/await`, WinRT (`C++/WinRT`), no managed code |
-| Rendering | D3D12 flip-discard swapchain, 4K/120Hz buffers, VRR + Low Latency Mode (DXGI_OPTIONS), hardware scaling (Bilinear / Integer / Nearest), shader pipeline for HLSL/Slang (CRT-Royale, scanlines) |
+| Rendering | D3D12 flip-discard swapchain at 1920x1080, V-synced present, hardware scaling (Bilinear / Integer / Nearest), optional tearing present when disabled |
 | Audio | XAudio2, lock-free SPSC ring buffer, low-latency stream flags |
-| Input | `Windows.Gaming.Input` polling thread, per-core controller remapping, radial deadzones, impulse triggers, hotkeys (Guide+View, L3+R3 overlay) |
-| Cores | Libretro-compatible loader (`LoadLibraryExW` static/dynamic, sandboxed memory arenas) |
-| States | LZ77-compressed (pure C++) save states, async auto-save + SRAM backup, rewind ring buffer |
-| UI | Console-grade 10-foot dashboard (grid cover flow, gamelist.xml/JSON scrapers) + in-game ImGui overlay |
-| Profiler | Frame-time OSD, memory-budget guard against Dev Mode sandbox termination |
-| Netplay | Local peer-to-peer rollback foundation on non-blocking sockets |
+| Input | `Windows.Gaming.Input` polling thread, radial deadzones, triggers, positional controller mapping |
+| Cores | Libretro-compatible loader (`LoadPackagedLibrary`, UWP x64 cores in the package `cores` folder) |
+| Core options | libretro variables (SET_VARIABLES, core options v1 and v2), saved per core to `LocalState\config\<core>.cfg`, editable in game |
+| States | LZ77-compressed (pure C++) save states, async SRAM auto-save, per-game folder `saves\<GameTitle>\` |
+| Library | Scans `LocalState\roms` and `D:`-`G:\roms` (USB), gamelist.xml / gamelist.json titles and box art, rescan on USB mount |
+| UI | 10-foot ImGui dashboard and in-game menu (save/load state, core options, fast forward, reset, quit) |
+| Profiler | Frame-time OSD, memory reporting through `Windows.System.MemoryManager` |
+| Netplay | UDP socket scaffold; not built and not connected to the app yet |
 
 ## Layout
 
@@ -23,31 +25,38 @@ A high-performance, fully native C++ emulator frontend and multi-core runtime fo
 CMakeLists.txt                    # UWP-aware CMake (VS2022 / VS2026 generator)
 Package.appxmanifest              # capabilities: broadFileSystemAccess, extendedExecutionUnconstrained, removableStorage
 Assets/                           # app tile, splash and store images
+cores/                            # user-supplied UWP x64 libretro core DLLs (packaged by CMake)
 src/
-  App.h / App.cpp                 # WinRT lifecycle, susp/resume, swapchain bootstrap
-  CoreEngine.h / CoreEngine.cpp   # deterministic 60/120Hz emulation dispatch loop
-  InputManager.h / .cpp           # controller polling thread, remap, deadzones, hotkeys
-  render/Renderer.*               # D3D12 pipeline, scaling, post-processing
-  render/Shaders/*.hlsl           # scanline / integer-scale example shaders
+  App.h / App.cpp                 # WinRT lifecycle, suspend/resume, swapchain bootstrap
+  CoreEngine.h / CoreEngine.cpp   # deterministic frame-rate emulation dispatch loop
+  InputManager.h / .cpp           # controller polling thread, deadzones, buttons
+  render/Renderer.*               # D3D12 pipeline, scaling, ImGui, box-art textures
   audio/AudioEngine.*             # XAudio2 ring-buffer voice
-  core/RetroCoreLoader.*          # libretro symbol binding + memory arenas
-  save/SaveStateManager.*         # LZ77 states (src/util/LzCpp.cpp), async autosave, rewind
-  storage/StorageManager.*        # IsolatedStorage + removable USB ROM mounts
-  net/Netplay.*                   # rollback netplay foundation
-  ui/ (dashboard + overlay)       # see src/ui/README for the planned modules
-  util/Profiler.h                 # frametime/mem/latency counters for the OSD
+  core/RetroCoreLoader.*          # libretro callbacks, core options, memory map
+  save/SaveStateManager.*         # LZ77 states, SRAM autosave, per-game folder
+  storage/StorageManager.*        # LocalState folders, USB drive watcher, ROM roots
+  ui/Dashboard.*                  # library, settings, in-game menu, core options
+  ui/Scraper.*                    # gamelist.xml / gamelist.json titles and box art
+  util/LzCpp.*                    # LZ77 codec
+  util/Profiler.*                 # frametime/memory counters
   util/MemoryBudget.h             # Dev Mode RAM budget guard
+  net/Netplay.*                   # rollback netplay foundation (not built)
 ```
 
 ## Building
 
 1. Visual Studio 2022 (17.9+) with **Universal Windows Platform** workload and
    the Xbox One / Series X|S platform (Gaming SDK).
-2. `cmake --preset win-x64` (VS 2026; VS 2022 fallback: `--preset win-x64-vs2022`)
+2. Place UWP x64 libretro cores in `cores/` (see `cores/README.md`). They are
+   packaged into the app; the app loads cores only from its package folder.
+3. `cmake --preset win-x64` (VS 2026; VS 2022 fallback: `--preset win-x64-vs2022`)
    then `cmake --build --preset win-x64 --config Release`. ARM64: preset `win-arm64`.
-   If configure fails on `rc`/`CMAKE_MT-NOTFOUND`, see docs/TROUBLESHOOTING.md.
-3. Deploy in **Dev Mode**: right-click `NexusBox` package -> Deploy. Xbox Dev Mode
-   Partner Center provisioning is required for `broadFileSystemAccess`.
+   The generated solution is `build\win-x64\NexusBox.sln` (re-run CMake after
+   adding or removing source files or cores).
+4. Deploy in **Dev Mode**: right-click `NexusBox` in Visual Studio -> Deploy.
+   The GitHub Actions workflow also builds a signed `.appx` package for
+   `win-x64` and `win-arm64` and uploads it as an artifact.
+   See `docs/BUILD_XBOX.md`.
 
 ## Legal note
 

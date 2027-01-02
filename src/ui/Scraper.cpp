@@ -1,63 +1,45 @@
-// Scraper.cpp — gamelist readers and system mapping.
+// Scraper.cpp — gamelist readers for the library.
 #include "Scraper.h"
+#include "ui/Dashboard.h"
 
 #include <windows.h>
-#include <shlwapi.h>
-#include <cstring>   // wcsncpy_s, _wcsicmp
-#include <fstream>
-#include <sstream>
-#include <regex>
 #include <algorithm>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <sstream>
 
-#pragma comment(lib, "shlwapi.lib")
+namespace fs = std::filesystem;
 
 namespace nb
 {
 
-// ---------------------------------------------------------------- systems
-
-struct SystemDef { const wchar_t* ext; const wchar_t* name; const char* coreId; };
-static const SystemDef kSystems[] = {
-    { L".nes", L"NES",      "nestopia"  },
-    { L".fds", L"NES",      "nestopia"  },
-    { L".sfc", L"SNES",     "snes9x"    },
-    { L".smc", L"SNES",     "snes9x"    },
-    { L".gb",  L"Game Boy", "gambatte"  },
-    { L".gba", L"GBA",      "mgba"      },
-    { L".md",  L"Mega Drive","genesis_plus_gx" },
-    { L".gen", L"Mega Drive","genesis_plus_gx" },
-    { L".z64", L"N64",      "mupen64plus_next" },
-    { L".n64", L"N64",      "mupen64plus_next" },
-    { L".v64", L"N64",      "mupen64plus_next" },
-    { L".iso", L"PSX",      "beetle_psx_hw" },
-    { L".cue", L"PSX",      "beetle_psx_hw" },
-    { L".chd", L"PSX",      "beetle_psx_hw" },
-    { L".pce", L"PC Engine","beetle_pce" },
-    { L".7z",  L"",         nullptr     },   // archives: sniff by content
-    { L".zip", L"",         nullptr     },
-};
-
-std::wstring Scraper::DetectSystem(const std::wstring& path) const
+static std::wstring Utf8ToWide(const std::string& s)
 {
-    const wchar_t* ext = PathFindExtensionW(path.c_str());
-    for (auto& s : kSystems)
-        if (_wcsicmp(ext, s.ext) == 0)
-        {
-            if (s.name[0]) return s.name;
-            // Archive: use the containing folder as a system hint ("roms/SNES/...").
-            wchar_t dir[MAX_PATH]; wcsncpy_s(dir, path.c_str(), MAX_PATH - 1);
-            PathRemoveFileSpecW(dir);
-            const wchar_t* base = PathFindFileNameW(dir);
-            if (base) return base;
-        }
-    return L"Unknown";
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
 }
 
-std::wstring Scraper::PickCore(const std::wstring& system) const
+static std::wstring Lower(std::wstring s)
 {
-    for (auto& s : kSystems)
-        if (system == s.name && s.coreId) return s.coreId;
-    return L"";
+    std::transform(s.begin(), s.end(), s.begin(),
+        [](wchar_t c) { return (wchar_t)::towlower(c); });
+    return s;
+}
+
+// Gamelist keys are ROM file names. ES paths look like "./game.nes" (or
+// "~/roms/.../game.nes"), so strip everything up to the last separator.
+static std::wstring KeyFromPath(std::wstring p)
+{
+    std::replace(p.begin(), p.end(), L'/', L'\\');
+    const size_t slash = p.find_last_of(L'\\');
+    if (slash != std::wstring::npos) p = p.substr(slash + 1);
+    return Lower(p);
 }
 
 // ------------------------------------------------------------ gamelist.xml
@@ -67,17 +49,15 @@ static std::wstring XmlTag(const std::string& xml, const std::string& tag)
     // [\s\S] matches across newlines, unlike '.' in ECMAScript regexes.
     std::regex re("<" + tag + ">([\\s\\S]*?)</" + tag + ">");
     std::smatch m;
-    if (std::regex_search(xml, m, re)) {
-        // Strip a CDATA wrapper if present.
-        std::string s = m[1].str();
-        auto p = s.find("<![CDATA[");
-        if (p != std::string::npos) {
-            auto e = s.find("]]>", p);
-            if (e != std::string::npos) s = s.substr(p + 9, e - p - 9);
-        }
-        return std::wstring(s.begin(), s.end());
+    if (!std::regex_search(xml, m, re)) return {};
+    std::string s = m[1].str();
+    const auto p = s.find("<![CDATA[");
+    if (p != std::string::npos)
+    {
+        const auto e = s.find("]]>", p);
+        if (e != std::string::npos) s = s.substr(p + 9, e - p - 9);
     }
-    return {};
+    return Utf8ToWide(s);
 }
 
 std::unordered_map<std::wstring, Scraper::Meta>
@@ -87,23 +67,23 @@ Scraper::LoadGamelist(const std::wstring& root) const
 
     // --- XML (EmulationStation format) ---
     {
-        std::ifstream f(root + L"\\gamelist.xml", std::ios::binary);
+        std::ifstream f(std::wstring(root + L"\\gamelist.xml"), std::ios::binary);
         if (f)
         {
             std::stringstream ss; ss << f.rdbuf();
             const std::string xml = ss.str();
-            // Per-game <game> blocks: <path>, <name>, <image>, <desc>.
             std::regex block("<game>([\\s\\S]*?)</game>");
             for (std::sregex_iterator it(xml.begin(), xml.end(), block), end;
                  it != end; ++it)
             {
-                std::string b = it->str();
+                const std::string b = it->str();
+                const std::wstring key = KeyFromPath(XmlTag(b, "path"));
+                if (key.empty()) continue;
                 Meta m;
                 m.title = XmlTag(b, "name");
                 m.image = XmlTag(b, "image");
                 m.desc  = XmlTag(b, "desc");
-                std::wstring p = XmlTag(b, "path");
-                if (!p.empty()) out[p] = std::move(m);
+                out.emplace(key, std::move(m));
             }
             return out;
         }
@@ -111,14 +91,13 @@ Scraper::LoadGamelist(const std::wstring& root) const
 
     // --- JSON alternative (flat map by filename) ---
     {
-        std::ifstream f(root + L"\\gamelist.json", std::ios::binary);
+        std::ifstream f(std::wstring(root + L"\\gamelist.json"), std::ios::binary);
         if (f)
         {
-            // Minimal hand-rolled scan (pure C++ hand-rolled; no external dependency):
+            // Minimal hand-rolled scan (no external dependency):
             // expects a flat object: { "game.nes": {"title":"...", "image":"..."} }
             std::stringstream js; js << f.rdbuf();
-            const std::string j = js.str();
-            std::wstring jw(j.begin(), j.end());
+            const std::wstring jw = Utf8ToWide(js.str());
             size_t pos = 0;
             while (true)
             {
@@ -138,15 +117,18 @@ Scraper::LoadGamelist(const std::wstring& root) const
                     size_t colon = jw.find(L':', f + pat.size());
                     if (colon == std::wstring::npos || colon >= objEnd) return {};
                     size_t q1 = jw.find(L'"', colon + 1);
+                    if (q1 == std::wstring::npos || q1 >= objEnd) return {};
                     size_t q2 = jw.find(L'"', q1 + 1);
-                    return (q1 != std::wstring::npos && q2 != std::wstring::npos && q2 < objEnd)
+                    return (q2 != std::wstring::npos && q2 < objEnd)
                            ? jw.substr(q1 + 1, q2 - q1 - 1) : std::wstring();
                 };
 
                 Meta m;
                 m.title = grab(L"title");
                 m.image = grab(L"image");
-                out[jw.substr(key + 1, keyEnd - key - 1)] = std::move(m);
+                m.desc  = grab(L"description");
+                const std::wstring keyName = KeyFromPath(jw.substr(key + 1, keyEnd - key - 1));
+                if (!keyName.empty()) out.emplace(keyName, std::move(m));
                 pos = objEnd + 1;
             }
         }
@@ -154,35 +136,59 @@ Scraper::LoadGamelist(const std::wstring& root) const
     return out;
 }
 
-// ------------------------------------------------------------ async scrape
+// ------------------------------------------------------------ library pass
 
-void Scraper::ScrapeLibraryAsync(std::vector<LibraryEntry>& library)
+static std::wstring ResolveImage(const std::wstring& gamelistDir, std::wstring image)
 {
-    m_job = std::async(std::launch::async, [&library, this]
-    {
-        // Cache each folder's gamelist so every entry in it is enriched.
-        std::unordered_map<std::wstring, std::unordered_map<std::wstring, Meta>> cache;
-        for (size_t i = 0; i < library.size(); ++i)
-        {
-            if (m_stop) return;
-            wchar_t dir[MAX_PATH]; wcsncpy_s(dir, library[i].game.path.c_str(), MAX_PATH - 1);
-            PathRemoveFileSpecW(dir);
-            auto& meta = cache[dir];
-            if (meta.empty()) meta = LoadGamelist(dir);
-            auto it = meta.find(PathFindFileNameW(library[i].game.path.c_str()));
-            if (it == meta.end()) continue;
-            if (!it->second.title.empty()) library[i].displayName = it->second.title;
-            if (!it->second.image.empty())
-                library[i].boxartUv = "media:" + std::string(
-                    it->second.image.begin(), it->second.image.end());
-        }
-    });
+    if (image.empty()) return {};
+    std::replace(image.begin(), image.end(), L'/', L'\\');
+    if (image.size() >= 2 && image.compare(0, 2, L".\\") == 0) image = image.substr(2);
+
+    std::error_code ec;
+    fs::path p(image);
+    if (!p.is_absolute()) p = fs::path(gamelistDir) / p;
+    const fs::path full = p.lexically_normal();
+    if (fs::is_regular_file(full, ec)) return full.wstring();
+
+    // Some sets use "home/.../images" plus the image name only.
+    const fs::path byName = fs::path(gamelistDir) / L"images" / full.filename();
+    if (fs::is_regular_file(byName, ec)) return byName.wstring();
+    return {};
 }
 
-void Scraper::Shutdown()
+void Scraper::Scrape(std::vector<GameEntry>& games, const std::vector<std::wstring>& roots) const
 {
-    m_stop = true;
-    if (m_job.valid()) m_job.wait();
+    std::unordered_map<std::wstring, std::unordered_map<std::wstring, Meta>> cache;
+    auto load = [&](const std::wstring& dir) -> const std::unordered_map<std::wstring, Meta>&
+    {
+        auto it = cache.find(dir);
+        if (it == cache.end()) it = cache.emplace(dir, LoadGamelist(dir)).first;
+        return it->second;
+    };
+
+    for (auto& g : games)
+    {
+        const std::wstring key = KeyFromPath(g.path);
+        if (key.empty()) continue;
+
+        std::vector<std::wstring> dirs;
+        std::error_code ec;
+        const fs::path parent = fs::path(g.path).parent_path();
+        if (!parent.empty()) dirs.push_back(parent.wstring());
+        for (const auto& r : roots)
+            if (std::find(dirs.begin(), dirs.end(), r) == dirs.end()) dirs.push_back(r);
+
+        for (const auto& dir : dirs)
+        {
+            const auto& meta = load(dir);
+            auto it = meta.find(key);
+            if (it == meta.end()) continue;
+            if (!it->second.title.empty()) g.title = it->second.title;
+            const std::wstring art = ResolveImage(dir, it->second.image);
+            if (!art.empty()) g.artPath = art;
+            break;
+        }
+    }
 }
 
 } // namespace nb

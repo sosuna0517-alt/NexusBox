@@ -8,6 +8,8 @@
 #include <wrl/client.h>
 #include <cstdint>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <winrt/Windows.UI.Core.h>
@@ -34,6 +36,11 @@ public:
     // ImGui font atlas upload (call after ImGui::CreateContext()).
     bool InitImGui();
 
+    // Cached image texture for ImGui::Image(). Returns a GPU descriptor handle
+    // (ImTextureID) or nullptr if the file cannot be decoded. Call on the UI
+    // thread before Render().
+    void* TextureId(const std::wstring& path);
+
     void SetScaleMode(ScaleMode m) { m_scale = m; }
     ScaleMode GetScaleMode() const { return m_scale; }
     void SetVsync(bool on)         { m_vsync = on; }
@@ -57,6 +64,7 @@ private:
 
     template <class T> using ComPtr = Microsoft::WRL::ComPtr<T>;
     static constexpr UINT kBackBuffers = 2;
+    static constexpr UINT kSrvCount = 64;   // [0] font, [1] video, [2..] images
 
     ComPtr<IDXGIFactory4>             m_factory;
     ComPtr<ID3D12Device>              m_device;
@@ -89,6 +97,11 @@ private:
     ComPtr<ID3D12Resource>            m_fontTex;
     ComPtr<ID3D12Resource>            m_uiVB, m_uiIB;
     UINT64                            m_uiVBSize = 0, m_uiIBSize = 0;
+
+    // Box-art / image texture cache (SRV slots 2..kSrvCount-1).
+    std::vector<ComPtr<ID3D12Resource>> m_imageTextures;
+    std::unordered_map<std::wstring, UINT> m_imageSlots;
+    UINT                              m_nextSrv = 2;
 
     uint32_t  m_width = 1920, m_height = 1080;
     ScaleMode m_scale = ScaleMode::Integer;

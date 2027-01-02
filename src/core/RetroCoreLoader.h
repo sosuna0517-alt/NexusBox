@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <map>
+#include <utility>
 #include <mutex>
 #include <functional>
 
@@ -25,6 +27,18 @@ struct AvInfo
 struct MemoryMap
 {
     uint8_t* sram = nullptr; size_t sramSize = 0;   // RETRO_MEMORY_SAVE_RAM
+};
+
+// One libretro core option (variable) registered by the core.
+struct CoreOption
+{
+    std::string  key;          // UTF-8 key used by the core
+    std::string  desc;         // UTF-8 display name
+    std::string  info;         // UTF-8 help text (may be empty)
+    std::string  category;     // UTF-8 category name (may be empty)
+    std::vector<std::pair<std::string, std::string>> values;   // { value, label }
+    int          current = 0;
+    bool         visible = true;
 };
 
 // Per-port pad state in the frontend's terms; mapped to libretro ids at query time.
@@ -65,6 +79,13 @@ public:
     // Directories handed to the core (UTF-8, must outlive the core).
     void SetDirectories(const std::wstring& system, const std::wstring& saves);
 
+    // Folder for per-core option files (one <core>.cfg per core).
+    void SetOptionsDir(const std::wstring& dir) { m_optionsDir = dir; }
+
+    // Core options registered by the loaded core. Call under the owner's lock.
+    const std::vector<CoreOption>& Options() const { return m_options; }
+    bool SetOption(size_t index, int valueIndex);   // saves + marks variable update
+
     std::vector<uint8_t> Serialize() const;
     bool Deserialize(const std::vector<uint8_t>& blob);
     size_t SerializeSize() const;
@@ -86,12 +107,24 @@ private:
 
     void ApplyAvInfo(const retro_system_av_info& av);
 
+    // Core option helpers (called from the static Environment callback).
+    void ParseVariables(const retro_variable* vars);
+    void ParseOptionsV1(const retro_core_option_definition* defs);
+    void ParseOptionsV2(const retro_core_options_v2* opts, const retro_core_options_v2* local);
+    void AddOption(CoreOption opt);
+    void LoadStoredOptions();
+    void SaveStoredOptions() const;
+
     HMODULE                  m_module = nullptr;
     bool                     m_gameLoaded = false;
     std::vector<uint8_t>     m_romData;
     std::string              m_romPathUtf8;
     std::string              m_libName;
     std::string              m_systemDir, m_saveDir;
+    std::wstring             m_optionsDir, m_optionsFile;
+    std::map<std::string, std::string> m_storedOptions;   // loaded from disk
+    std::vector<CoreOption>  m_options;
+    bool                     m_variableDirty = false;
     AvInfo                   m_av;
     retro_pixel_format       m_pixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
 

@@ -74,13 +74,15 @@ add_executable(NexusBox WIN32
     src/audio/AudioEngine.cpp
     src/core/RetroCoreLoader.cpp
     src/ui/Dashboard.cpp
+    src/ui/Scraper.cpp
+    src/storage/StorageManager.cpp
     src/save/SaveStateManager.cpp
     src/util/LzCpp.cpp
     src/util/Profiler.cpp
     ${NEXUSBOX_SHADERS}
     ${NEXUSBOX_PACKAGE_FILES}
 )
-# Not built yet (unfinished): src/net, src/storage, src/ui/Scraper.
+# Not built yet (unfinished): src/net (netplay foundation).
 # Mark assets/cores as package content so the VS generator places them in the .appx
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_CONTENT 1)
 set_property(SOURCE ${NEXUSBOX_ASSETS} PROPERTY VS_DEPLOYMENT_LOCATION "Assets")
@@ -97,6 +99,7 @@ target_link_libraries(NexusBox PRIVATE
     d3d12.lib dxgi.lib dxguid.lib
     xaudio2.lib
     windowsapp.lib  # C++/WinRT
+    windowscodecs.lib ole32.lib  # WIC box-art decoding
     ws2_32.lib      # netplay sockets
     kernel32.lib user32.lib
 )

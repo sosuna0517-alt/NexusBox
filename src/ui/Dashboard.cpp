@@ -95,12 +95,14 @@ bool Dashboard::Initialize(Renderer* renderer, CoreEngine* engine)
     st.Colors[ImGuiCol_NavCursor]  = ImVec4(0.40f, 1.00f, 0.50f, 1.00f);
 
     if (!m_renderer->InitImGui()) return false;
+    m_storage.Initialize();
     ScanLibrary();
     return true;
 }
 
 void Dashboard::Shutdown()
 {
+    m_storage.Shutdown();
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
 }
 
@@ -144,14 +146,19 @@ ImDrawData* Dashboard::Update(float dt, const PadState& pad)
     if (m_screen == Screen::Library && hit(PadButton::Menu)) { m_screen = Screen::Settings; m_focusFirst = true; }
     else if (m_screen == Screen::Settings && (hit(PadButton::B) || hit(PadButton::Menu))) { m_screen = Screen::Library; m_focusFirst = true; }
     else if (m_screen == Screen::InGameMenu && hit(PadButton::B)) { m_engine->Resume(); m_screen = Screen::Hidden; }
+    else if (m_screen == Screen::CoreOptions && hit(PadButton::B)) { m_screen = Screen::InGameMenu; m_focusFirst = true; }
+
+    // A USB drive was added or removed: rescan when the library is visible.
+    if (m_storage.TakeRescanRequest() && m_screen == Screen::Library) ScanLibrary();
 
     ImGui::NewFrame();
     switch (m_screen)
     {
-    case Screen::Library:    DrawLibrary();    break;
-    case Screen::Settings:   DrawSettings();   break;
-    case Screen::InGameMenu: DrawInGameMenu(); break;
-    case Screen::Hidden:     break;
+    case Screen::Library:     DrawLibrary();     break;
+    case Screen::Settings:    DrawSettings();    break;
+    case Screen::InGameMenu:  DrawInGameMenu();  break;
+    case Screen::CoreOptions: DrawCoreOptions(); break;
+    case Screen::Hidden:      break;
     }
     DrawToast(dt);
     ImGui::Render();
@@ -199,9 +206,7 @@ void Dashboard::ScanLibrary()
 {
     m_games.clear();
     m_scannedDirs.clear();
-    std::vector<std::wstring> roots = { m_engine->RomsDir() };
-    for (wchar_t d : { L'D', L'E', L'F', L'G' })
-        roots.push_back(std::wstring(1, d) + L":\\roms");
+    const std::vector<std::wstring> roots = m_storage.RomRoots();
 
     const auto& table = SystemTable();
     for (const auto& root : roots)
@@ -218,9 +223,17 @@ void Dashboard::ScanLibrary()
             std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
             auto t = table.find(ext);
             if (t == table.end()) continue;
-            m_games.push_back({ it->path().wstring(), it->path().stem().wstring(), t->second.system, t->second.cores });
+            GameEntry g;
+            g.path   = it->path().wstring();
+            g.title  = it->path().stem().wstring();
+            g.system = t->second.system;
+            g.cores  = t->second.cores;
+            m_games.push_back(std::move(g));
         }
     }
+    // Titles and box-art paths from gamelist.xml / gamelist.json.
+    m_scraper.Scrape(m_games, roots);
+
     std::sort(m_games.begin(), m_games.end(), [](const GameEntry& a, const GameEntry& b)
     { return a.system != b.system ? a.system < b.system : _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
 }
@@ -250,7 +263,7 @@ void Dashboard::DrawLibrary()
     {
         ImGui::TextWrapped("No games found. Copy ROMs into one of these folders, then choose Rescan:");
         ImGui::BulletText("%s", U8(m_engine->RomsDir()).c_str());
-        ImGui::BulletText("E:\\roms (USB drive)");
+        ImGui::BulletText("D:\\roms to G:\\roms (USB drive)");
         ImGui::Spacing();
         ImGui::TextWrapped("Tip: in Xbox Device Portal, open File explorer > LocalAppData > NexusBox > LocalState > roms.");
         ImGui::Spacing();
@@ -270,8 +283,17 @@ void Dashboard::DrawLibrary()
                 lastSystem = g.system;
             }
             ImGui::PushID((int)i);
+            void* tex = g.artPath.empty() ? nullptr : m_renderer->TextureId(g.artPath);
+            if (tex)
+            {
+                ImGui::BeginGroup();
+                ImGui::Image((ImTextureID)(uintptr_t)tex, ImVec2(96.0f, 128.0f));
+                ImGui::EndGroup();
+                ImGui::SameLine();
+            }
             if (m_focusFirst && i == 0) { ImGui::SetKeyboardFocusHere(); m_focusFirst = false; }
-            if (ImGui::Selectable(U8(g.title).c_str(), false, ImGuiSelectableFlags_None, ImVec2(0, 48)))
+            if (ImGui::Selectable(U8(g.title).c_str(), false, ImGuiSelectableFlags_None,
+                                  tex ? ImVec2(0, 128) : ImVec2(0, 48)))
                 Launch(g);
             ImGui::PopID();
         }
@@ -362,6 +384,7 @@ void Dashboard::DrawInGameMenu()
         if (m_engine->LoadState(m_stateSlot, msg)) { m_engine->Resume(); m_screen = Screen::Hidden; }
         Toast(msg, 3.0f);
     }
+    if (ImGui::Button("Core options", bw)) { m_screen = Screen::CoreOptions; m_focusFirst = true; }
     bool ff = m_engine->FastForward();
     if (ImGui::Checkbox("Fast forward (4x)", &ff)) m_engine->SetFastForward(ff);
     if (ImGui::Button("Reset game", bw)) { m_engine->ResetGame(); m_engine->Resume(); m_screen = Screen::Hidden; }
@@ -373,6 +396,58 @@ void Dashboard::DrawInGameMenu()
     }
     ImGui::Spacing();
     ImGui::TextDisabled("B: Resume");
+    ImGui::End();
+}
+
+// ------------------------------------------------------------------ core options
+
+void Dashboard::DrawCoreOptions()
+{
+    BeginFullscreen("##coreoptions");
+    ImGui::TextColored(ImVec4(0.40f, 1.0f, 0.50f, 1.0f), "CORE OPTIONS");
+    ImGui::SameLine();
+    ImGui::TextDisabled("  %s", m_engine->CoreName().c_str());
+    ImGui::Separator();
+
+    const std::vector<CoreOption> opts = m_engine->CoreOptions();
+    if (opts.empty())
+    {
+        ImGui::TextWrapped("This core has no options.");
+        ImGui::Spacing();
+    }
+    else
+    {
+        const float footer = ImGui::GetTextLineHeightWithSpacing() * 2.0f;
+        ImGui::BeginChild("##optlist", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+        std::string lastCategory;
+        bool first = true;
+        for (size_t i = 0; i < opts.size(); ++i)
+        {
+            const CoreOption& o = opts[i];
+            if (!o.visible || o.values.empty()) continue;
+            if (!o.category.empty() && o.category != lastCategory)
+            {
+                ImGui::Spacing();
+                ImGui::TextDisabled("%s", o.category.c_str());
+                lastCategory = o.category;
+            }
+            if (m_focusFirst && first) { ImGui::SetKeyboardFocusHere(); m_focusFirst = false; }
+            first = false;
+            const int cur = std::clamp(o.current, 0, (int)o.values.size() - 1);
+            const std::string line = o.desc + ":  " + o.values[cur].second;
+            ImGui::PushID((int)i);
+            if (ImGui::Selectable(line.c_str(), false, ImGuiSelectableFlags_None, ImVec2(0, 44)))
+                m_engine->SetCoreOption(i, cur + 1);   // A cycles to the next value
+            if (ImGui::IsItemHovered() && !o.info.empty())
+                ImGui::SetTooltip("%s", o.info.c_str());
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::Separator();
+        ImGui::TextDisabled("A: Change value     B: Back");
+    }
+
+    if (ImGui::Button("Back")) { m_screen = Screen::InGameMenu; m_focusFirst = true; }
     ImGui::End();
 }
 

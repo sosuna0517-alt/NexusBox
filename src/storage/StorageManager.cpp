@@ -7,22 +7,15 @@
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.h>
-#include <winrt/Windows.Storage.Streams.h>
-#include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Devices.Enumeration.h>
-#include <winrt/Windows.Foundation.Collections.h>
 #include <filesystem>
 #include <system_error>
-#include <cwchar>
-#include <string.h>   // _wcsicmp
 
 namespace fs = std::filesystem;
 using winrt::Windows::Devices::Enumeration::DeviceClass;
 using winrt::Windows::Devices::Enumeration::DeviceInformation;
 using winrt::Windows::Devices::Enumeration::DeviceInformationUpdate;
 using winrt::Windows::Devices::Enumeration::DeviceWatcher;
-
-
 
 namespace nb
 {
@@ -35,77 +28,62 @@ static void EnsureDir(std::wstring const& path)
 
 void StorageManager::Initialize()
 {
+    if (!m_localDir.empty()) return;
     m_localDir = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path().c_str();
     EnsureDir(m_localDir + L"\\system");
     EnsureDir(m_localDir + L"\\saves");
     EnsureDir(m_localDir + L"\\roms");
-    EnsureDir(m_localDir + L"\\cores");
+    EnsureDir(m_localDir + L"\\config");
     StartDeviceWatcher();
+}
+
+void StorageManager::Shutdown()
+{
+    if (m_watcher)
+    {
+        try { m_watcher.Stop(); } catch (...) {}
+        m_watcher = nullptr;
+    }
 }
 
 std::wstring StorageManager::SystemDir() const { return m_localDir + L"\\system"; }
 std::wstring StorageManager::SavesDir()  const { return m_localDir + L"\\saves"; }
-std::wstring StorageManager::ConfigPath()const { return m_localDir + L"\\nexusbox.json"; }
-std::wstring StorageManager::CoresDir()  const
-{
-    // Prefer an external core dir on D: (Xbox internal storage is tiny);
-    // fall back to the packaged install.
-    std::error_code ec;
-    if (fs::exists(L"D:\\nexusbox\\cores", ec) && !ec) return L"D:\\nexusbox\\cores";
-    return m_localDir + L"\\cores";
-}
+std::wstring StorageManager::LocalDir()  const { return m_localDir; }
 
 void StorageManager::StartDeviceWatcher()
 {
-    m_watcher = winrt::Windows::Devices::Enumeration::DeviceInformation::CreateWatcher(winrt::Windows::Devices::Enumeration::DeviceClass::RemovableDevices());
-
-    m_watcher.Added([this](DeviceWatcher const&, DeviceInformation const& info)
+    try
     {
-        if (m_onMounted) m_onMounted(info.Id().c_str());
-    });
-    m_watcher.Removed([this](DeviceWatcher const&, DeviceInformationUpdate const& upd)
+        m_watcher = DeviceInformation::CreateWatcher(DeviceClass::RemovableDevices());
+        // Watcher events run on a thread-pool thread: only set a flag there.
+        m_watcher.Added([this](DeviceWatcher const&, DeviceInformation const&)
+        {
+            m_rescan = true;
+        });
+        m_watcher.Removed([this](DeviceWatcher const&, DeviceInformationUpdate const&)
+        {
+            m_rescan = true;
+        });
+        m_watcher.Start();
+    }
+    catch (...)
     {
-        if (m_onRemoved) m_onRemoved(upd.Id().c_str());
-    });
-    m_watcher.Start();
+        // Watcher is not available in every SKU; the Rescan button still works.
+        m_watcher = nullptr;
+    }
 }
 
-std::vector<StorageManager::GameEntry> StorageManager::ScanLibrary()
+std::vector<std::wstring> StorageManager::RomRoots() const
 {
-    std::vector<GameEntry> out;
-    // Walk every mounted removable root + the local folder; parse gamelist.xml
-    // or gamelist.json when present (EmulationStation-compatible format).
     std::vector<std::wstring> roots;
-    std::error_code ec0;
-    if (fs::exists(L"D:\\roms", ec0) && !ec0) roots.push_back(L"D:\\roms");
-    // Isolated-storage ROMs (copied via the dashboard UI) also count.
-    roots.push_back(m_localDir + L"\\roms");
-
-    static const wchar_t* exts[] = { L".nes", L".sfc", L".smc", L".gba",
-        L".md", L".z64", L".n64", L".iso", L".cue", L".chd", L".7z", L".zip" };
-
-    std::error_code ec;
-    for (auto const& root : roots)
+    if (!m_localDir.empty()) roots.push_back(m_localDir + L"\\roms");
+    for (wchar_t d : { L'D', L'E', L'F', L'G' })
     {
-        for (auto const& it : fs::directory_iterator(fs::path(root), ec))
-        {
-            if (!it.is_regular_file(ec)) continue;
-            std::wstring name = it.path().filename().c_str();
-            for (auto* e : exts)
-            {
-                if (name.size() > wcslen(e) &&
-                    _wcsicmp(name.c_str() + name.size() - wcslen(e), e) == 0)
-                {
-                    GameEntry g;
-                    g.path = root + L"\\" + name;
-                    g.name = name.substr(0, name.size() - wcslen(e));
-                    out.push_back(std::move(g));
-                    break;
-                }
-            }
-        }
+        const std::wstring root = std::wstring(1, d) + L":\\roms";
+        std::error_code ec;
+        if (fs::is_directory(root, ec)) roots.push_back(root);
     }
-    return out;
+    return roots;
 }
 
 } // namespace nb

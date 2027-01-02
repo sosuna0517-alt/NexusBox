@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 
@@ -29,9 +30,25 @@ void RetroCoreLoader::SetDirectories(const std::wstring& system, const std::wstr
     m_saveDir   = ToUtf8(saves);
 }
 
+static std::string S(const char* p) { return p ? p : ""; }
+
 bool RetroCoreLoader::Load(const wchar_t* corePath, std::wstring& error)
 {
     Unload();
+    m_options.clear();
+    m_variableDirty = false;
+    m_storedOptions.clear();
+    m_optionsFile.clear();
+    if (!m_optionsDir.empty())
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(m_optionsDir), ec);
+        std::wstring stem = std::filesystem::path(corePath).stem().wstring();
+        m_optionsFile = m_optionsDir + L"\\" + stem + L".cfg";
+        LoadStoredOptions();
+        // Cores that register options in retro_load_game (not in set_environment)
+        // read the stored values in LoadRom: keep the map until then.
+    }
     // UWP/Xbox: only DLLs inside the app package can be loaded and
     // LoadLibraryExW is unavailable. Cores must be built for UWP x64.
     m_module = LoadPackagedLibrary(corePath, 0);
@@ -154,6 +171,9 @@ void RetroCoreLoader::Unload()
         m_module = nullptr;
     }
     if (s_active == this) s_active = nullptr;
+    m_options.clear();
+    m_storedOptions.clear();
+    m_variableDirty = false;
     m_gameLoaded = false;
     m_romData.clear(); m_romData.shrink_to_fit();
     m_video.clear(); m_videoW = m_videoH = 0;
@@ -214,6 +234,191 @@ size_t RetroCoreLoader::SerializeSize() const
     return (m_gameLoaded && sz) ? sz() : 0;
 }
 
+// ------------------------------------------------------------------ core options
+
+void RetroCoreLoader::AddOption(CoreOption opt)
+{
+    if (opt.key.empty() || opt.values.empty()) return;
+    // A core may register the same option again (e.g. after SET_GEOMETRY or a
+    // second load). Replace the definition but keep the player's choice.
+    for (auto& existing : m_options)
+    {
+        if (existing.key != opt.key) continue;
+        if (existing.current >= 0 && existing.current < (int)existing.values.size())
+        {
+            const std::string& cur = existing.values[existing.current].first;
+            bool kept = false;
+            for (size_t i = 0; i < opt.values.size(); ++i)
+                if (opt.values[i].first == cur) { opt.current = (int)i; kept = true; break; }
+            if (!kept)
+            {
+                auto st = m_storedOptions.find(opt.key);
+                if (st != m_storedOptions.end())
+                    for (size_t i = 0; i < opt.values.size(); ++i)
+                        if (opt.values[i].first == st->second) { opt.current = (int)i; break; }
+            }
+        }
+        existing = std::move(opt);
+        return;
+    }
+    // First registration: apply the value saved from an earlier session.
+    auto st = m_storedOptions.find(opt.key);
+    if (st != m_storedOptions.end())
+    {
+        for (size_t i = 0; i < opt.values.size(); ++i)
+            if (opt.values[i].first == st->second) { opt.current = (int)i; break; }
+    }
+    m_options.push_back(std::move(opt));
+}
+
+void RetroCoreLoader::ParseVariables(const retro_variable* vars)
+{
+    if (!vars) return;
+    auto trim = [](std::string& s)
+    {
+        const size_t a = s.find_first_not_of(" \t\r\n");
+        const size_t b = s.find_last_not_of(" \t\r\n");
+        s = (a == std::string::npos) ? std::string() : s.substr(a, b - a + 1);
+    };
+    for (; vars->key; ++vars)
+    {
+        CoreOption opt;
+        opt.key = S(vars->key);
+        const std::string v = S(vars->value);
+        const size_t semi = v.find(';');
+        std::string desc = semi == std::string::npos ? std::string() : v.substr(0, semi);
+        const std::string list = semi == std::string::npos ? v : v.substr(semi + 1);
+        trim(desc);
+        opt.desc = desc.empty() ? opt.key : desc;
+        size_t start = 0;
+        while (start <= list.size())
+        {
+            const size_t bar = list.find('|', start);
+            std::string val = list.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+            trim(val);
+            if (!val.empty()) opt.values.push_back({ val, val });
+            if (bar == std::string::npos) break;
+            start = bar + 1;
+        }
+        AddOption(std::move(opt));   // default is the first value
+    }
+}
+
+void RetroCoreLoader::ParseOptionsV1(const retro_core_option_definition* defs)
+{
+    if (!defs) return;
+    for (; defs->key; ++defs)
+    {
+        CoreOption opt;
+        opt.key  = S(defs->key);
+        opt.desc = S(defs->desc);
+        opt.info = S(defs->info);
+        for (int i = 0; i < RETRO_NUM_CORE_OPTION_VALUES_MAX && defs->values[i].value; ++i)
+        {
+            const std::string val = S(defs->values[i].value);
+            if (val.empty()) continue;
+            opt.values.push_back({ val, defs->values[i].label ? defs->values[i].label : val });
+        }
+        const std::string def = S(defs->default_value);
+        for (size_t i = 0; i < opt.values.size(); ++i)
+            if (opt.values[i].first == def) { opt.current = (int)i; break; }
+        AddOption(std::move(opt));
+    }
+}
+
+void RetroCoreLoader::ParseOptionsV2(const retro_core_options_v2* opts,
+                                     const retro_core_options_v2* /*local*/)
+{
+    if (!opts || !opts->definitions) return;
+    std::map<std::string, std::string> cats;
+    if (opts->categories)
+    {
+        for (const auto* c = opts->categories; c->key; ++c)
+            cats[S(c->key)] = S(c->desc);
+    }
+    for (const auto* d = opts->definitions; d->key; ++d)
+    {
+        CoreOption opt;
+        opt.key  = S(d->key);
+        opt.desc = S(d->desc);
+        opt.info = S(d->info);
+        const std::string catKey = S(d->category_key);
+        if (!catKey.empty())
+        {
+            auto c = cats.find(catKey);
+            if (c != cats.end()) opt.category = c->second;
+        }
+        if (opt.desc.empty()) opt.desc = d->desc_categorized ? S(d->desc_categorized) : opt.key;
+        for (int i = 0; i < RETRO_NUM_CORE_OPTION_VALUES_MAX && d->values[i].value; ++i)
+        {
+            const std::string val = S(d->values[i].value);
+            if (val.empty()) continue;
+            opt.values.push_back({ val, d->values[i].label ? d->values[i].label : val });
+        }
+        const std::string def = S(d->default_value);
+        for (size_t i = 0; i < opt.values.size(); ++i)
+            if (opt.values[i].first == def) { opt.current = (int)i; break; }
+        AddOption(std::move(opt));
+    }
+}
+
+void RetroCoreLoader::LoadStoredOptions()
+{
+    if (m_optionsFile.empty()) return;
+    std::ifstream f(m_optionsFile);
+    if (!f) return;
+    std::string line;
+    while (std::getline(f, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        m_storedOptions[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+}
+
+void RetroCoreLoader::SaveStoredOptions() const
+{
+    if (m_optionsFile.empty()) return;
+    const std::wstring tmp = m_optionsFile + L".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return;
+        for (const auto& opt : m_options)
+        {
+            if (opt.values.empty()) continue;
+            const int i = std::clamp(opt.current, 0, (int)opt.values.size() - 1);
+            f << opt.key << '=' << opt.values[i].first << '\n';
+        }
+        if (!f) return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(std::filesystem::path(tmp), std::filesystem::path(m_optionsFile), ec);
+    if (ec)
+    {
+        std::error_code ec2;
+        std::filesystem::remove(std::filesystem::path(m_optionsFile), ec2);
+        ec.clear();
+        std::filesystem::rename(std::filesystem::path(tmp), std::filesystem::path(m_optionsFile), ec);
+    }
+}
+
+bool RetroCoreLoader::SetOption(size_t index, int valueIndex)
+{
+    if (index >= m_options.size()) return false;
+    auto& opt = m_options[index];
+    const int n = (int)opt.values.size();
+    if (n <= 0) return false;
+    valueIndex = ((valueIndex % n) + n) % n;
+    if (valueIndex == opt.current) return true;
+    opt.current = valueIndex;
+    m_variableDirty = true;
+    m_storedOptions[opt.key] = opt.values[valueIndex].first;
+    SaveStoredOptions();
+    return true;
+}
+
 // ------------------------------------------------------------------ callbacks
 
 bool RETRO_CALLCONV RetroCoreLoader::Environment(unsigned cmd, void* data)
@@ -259,14 +464,60 @@ bool RETRO_CALLCONV RetroCoreLoader::Environment(unsigned cmd, void* data)
     case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
         return true;
     case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
-        if (data) *(unsigned*)data = 0;   // legacy SET_VARIABLES path: defaults are used
+        if (data) *(unsigned*)data = 2;    // core options v2 (+ v1 and variables)
         return true;
     case RETRO_ENVIRONMENT_GET_VARIABLE:
-        return false;                      // every option keeps its default value
+    {
+        if (!data || !self) return false;
+        auto* var = (retro_variable*)data;
+        var->value = nullptr;
+        if (!var->key) return false;
+        for (const auto& opt : self->m_options)
+        {
+            if (opt.key == var->key && !opt.values.empty())
+            {
+                const int i = std::clamp(opt.current, 0, (int)opt.values.size() - 1);
+                var->value = opt.values[i].first.c_str();
+                return true;
+            }
+        }
+        return false;
+    }
     case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-        if (data) *(bool*)data = false;
+        if (data) *(bool*)data = self ? self->m_variableDirty : false;
+        if (self) self->m_variableDirty = false;   // report each change once
         return true;
     case RETRO_ENVIRONMENT_SET_VARIABLES:
+        if (data && self) self->ParseVariables((const retro_variable*)data);
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+        if (data && self) self->ParseOptionsV1((const retro_core_option_definition*)data);
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+        if (data && self)
+        {
+            const auto* intl = (const retro_core_options_intl*)data;
+            self->ParseOptionsV1(intl->us ? intl->us : intl->local);
+        }
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+        if (data && self) self->ParseOptionsV2((const retro_core_options_v2*)data, nullptr);
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+        if (data && self)
+        {
+            const auto* intl = (const retro_core_options_v2_intl*)data;
+            self->ParseOptionsV2(intl->us, intl->local);
+        }
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+    {
+        if (!data || !self) return false;
+        const auto* d = (const retro_core_option_display*)data;
+        for (auto& opt : self->m_options)
+            if (opt.key == S(d->key)) { opt.visible = d->visible; break; }
+        return true;
+    }
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
     case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
     case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:

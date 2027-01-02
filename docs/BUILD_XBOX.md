@@ -8,11 +8,22 @@
 2. Visual Studio 2022/2026 -> UWP workload + **Gaming SDK**; add the Xbox platform.
 3. Pair the console: Device Portal or `WebB` remote debugging.
 4. Set the appx `Identity.Publisher` to your Partner Center ID (or use the
-   dev-mode sideload flow for local testing).
+   dev-mode sideload flow with the test certificate from CI).
 5. Deploy: right-click `NexusBox (Universal Windows)` -> **Deploy**. First run
    requires granting `broadFileSystemAccess` in Settings.
-6. Cores: place compiled libretro cores (`.dll`/`.lib`) under
-   `D:\\nexusbox\\cores\\<core>.dll`; ROMs on a USB drive at `D:\\roms\\<system>\\`.
+
+## Where files go
+
+| Files | Location | Notes |
+|---|---|---|
+| Cores (`.dll`) | `cores/` in the repo, **before** CMake configure | Packaged into the app. NexusBox loads cores only from the package folder with `LoadPackagedLibrary`. UWP x64 builds only. |
+| ROMs | `LocalState\roms` or `D:\roms` .. `G:\roms` (USB) | Entered via Device Portal > File explorer > LocalAppData > NexusBox > LocalState > roms, or copied to a USB drive. Sub-folders up to 2 levels deep are scanned. |
+| BIOS files | `LocalState\system` | Shown in Settings. |
+| Saves and SRAM | `LocalState\saves\<GameTitle>\sram.nxs`, `state.slotN.nxs` | Written by the app. |
+| Core options | `LocalState\config\<core>.cfg` | Written by the app when you change an option. |
+
+The app does **not** load cores from `D:\nexusbox\cores`. Add new cores to the
+package `cores/` folder, re-run CMake, and redeploy.
 
 ## Configure commands
 
@@ -25,12 +36,30 @@ cmake --build --preset win-x64 --config Release
 cmake --preset win-x64-vs2022
 ```
 
-## Capabilities in `Package.appxmanifest`
-- `broadFileSystemAccess` — external ROM/core drives (D:).
-- `extendedExecutionUnconstrained` — keep autosave/SRAM flush running.
-- `removableStorage` + `DeviceCapability` mass-storage — USB auto-mount.
+The generated solution is `build\win-x64\NexusBox.sln`.
 
-## Quick start (dashboard build)
+## CI package (GitHub Actions)
+
+The **Build** workflow runs on `windows-latest` for `win-x64` and `win-arm64`.
+It creates a throwaway self-signed certificate for `CN=NexusBox`, builds, and
+packs a signed `.appx` into `AppPackages/` (sideload mode, unsigned store upload
+not needed). Both packages are uploaded as workflow artifacts.
+
+To install the CI package on a console in Dev Mode:
+1. Download and extract the `NexusBox-win-x64` (or `win-arm64`) artifact.
+2. Use Xbox Device Portal -> **Apps** -> **Add App** and select the `.appx` file.
+   The console must trust the test certificate, or use Visual Studio Deploy.
+
+The package is signed with a temporary CI certificate. For a permanent install,
+deploy from Visual Studio or sign with your own certificate whose subject
+matches the manifest `Identity.Publisher`.
+
+## Capabilities in `Package.appxmanifest`
+- `broadFileSystemAccess` — external ROM drives (`D:`-`G:`).
+- `extendedExecutionUnconstrained` — keep autosave/SRAM flush running.
+- `removableStorage` — USB auto-mount watcher (rescan on insert/remove).
+
+## Quick start
 
 1. Put UWP x64 libretro cores in `cores/` (see `cores/README.md`), e.g.
    `snes9x_libretro.dll`, `fceumm_libretro.dll`, `mgba_libretro.dll`,
@@ -40,10 +69,14 @@ cmake --preset win-x64-vs2022
    (Re-run CMake whenever you add or remove a core so it is packaged.)
 3. Copy ROMs to the app's `LocalState\roms` folder with Xbox Device Portal
    (File explorer > LocalAppData > NexusBox_... > LocalState > roms), or to
-   `E:\roms` on a USB drive. BIOS files go in `LocalState\system`.
-4. Launch NexusBox: pick a game with the D-pad and press A.
+   `D:\roms` on a USB drive. BIOS files go in `LocalState\system`.
+4. Optional: add an EmulationStation `gamelist.xml` (or `gamelist.json`) to the
+   ROM folder for display titles and box art (`<image>` paths relative to the
+   gamelist, e.g. `./images/game.png`).
+5. Launch NexusBox: pick a game with the D-pad and press A.
    In game, press **View + Menu** (or L3 + R3) for the in-game menu
-   (save/load state, fast forward, reset, quit). Menu on the library opens Settings.
+   (save/load state, core options, fast forward, reset, quit).
+   Menu on the library opens Settings.
 
 Controller mapping is positional (SNES layout): Xbox A = libretro B,
 B = A, X = Y, Y = X, View = Select, Menu = Start, LB/RB = L/R, LT/RT = L2/R2.

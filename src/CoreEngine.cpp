@@ -33,7 +33,10 @@ void CoreEngine::Initialize(Renderer* renderer, InputManager* input)
     fs::create_directories(SystemDir(), ec);
     fs::create_directories(SavesDir(), ec);
     fs::create_directories(RomsDir(), ec);
+    const std::wstring configDir = m_localDir + L"\\config";
+    fs::create_directories(configDir, ec);
     m_core.SetDirectories(SystemDir(), SavesDir());
+    m_core.SetOptionsDir(configDir);
 }
 
 void CoreEngine::Start()
@@ -193,6 +196,19 @@ void CoreEngine::PrepareForSuspension()
 void CoreEngine::OnResume()
 {
     // Stay paused; the dashboard overlay lets the player resume.
+}
+
+std::vector<CoreOption> CoreEngine::CoreOptions()
+{
+    std::lock_guard lock(m_coreMutex);
+    return m_core.Options();
+}
+
+bool CoreEngine::SetCoreOption(size_t index, int valueIndex)
+{
+    std::lock_guard lock(m_coreMutex);
+    if (!m_hasGame) return false;
+    return m_core.SetOption(index, valueIndex);
 }
 
 } // namespace nb
