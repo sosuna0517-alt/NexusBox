@@ -26,7 +26,11 @@ jobs:
     runs-on: windows-latest
     strategy:
       matrix:
-        preset: [win-x64, win-arm64]
+        include:
+          - preset: win-x64
+            platform: x64
+          - preset: win-arm64
+            platform: ARM64
     steps:
       - uses: actions/checkout@v4
 
@@ -46,24 +50,35 @@ jobs:
       - name: Build and package
         shell: pwsh
         run: |
+          function Report-Fail($log) {
+            Get-Content $log -ErrorAction SilentlyContinue |
+              Select-String -Pattern 'error [A-Z]+[0-9]+|error MSB[0-9]+' |
+              Select-Object -First 12 |
+              ForEach-Object { Write-Host ("::error::" + ($_.Line -replace '%','%25' -replace '\r','%0D' -replace '\n','%0A')) }
+          }
+
+          # 1) Regular build of all targets (app, ImGui, cores).
+          cmake --build --preset ${{ matrix.preset }} --config Release *> build.log
+          if ($LASTEXITCODE -ne 0) { Report-Fail build.log; exit $LASTEXITCODE }
+
+          # 2) Package only NexusBox.vcxproj: the Appx properties must not be
+          #    applied globally to dependency projects such as imgui.vcxproj.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+          if (-not $msbuild) { Write-Host "::error::MSBuild.exe not found"; exit 1 }
           $pkgDir = "${{ github.workspace }}\AppPackages\"
-          cmake --build --preset ${{ matrix.preset }} --config Release -- `
+          & $msbuild "build\${{ matrix.preset }}\NexusBox.vcxproj" `
+            /p:Configuration=Release `
+            /p:Platform=${{ matrix.platform }} `
             /p:AppxPackage=true `
             /p:GenerateAppxPackageOnBuild=true `
             /p:AppxPackageSigningEnabled=true `
             /p:PackageCertificateThumbprint=$env:CERT_THUMB `
             /p:AppxBundle=Never `
             /p:UapAppxPackageBuildMode=SideloadOnly `
-            /p:AppxPackageDir="$pkgDir" *> build.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Get-Content build.log -ErrorAction SilentlyContinue |
-              Select-String -Pattern 'error|MSB[0-9]+' |
-              Select-Object -First 12 |
-              ForEach-Object { Write-Host ("::error::" + ($_.Line -replace '%','%25' -replace '\r','%0D' -replace '\n','%0A')) }
-            exit $code
-          }
-          Get-Content build.log -Tail 5
+            /p:AppxPackageDir="$pkgDir" *> package.log
+          if ($LASTEXITCODE -ne 0) { Report-Fail package.log; exit $LASTEXITCODE }
+          Get-Content package.log -Tail 5
 
       - name: Check package output
         shell: pwsh
