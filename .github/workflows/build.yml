@@ -54,8 +54,16 @@ jobs:
             /p:PackageCertificateThumbprint=$env:CERT_THUMB `
             /p:AppxBundle=Never `
             /p:UapAppxPackageBuildMode=SideloadOnly `
-            /p:AppxPackageDir="$pkgDir"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            /p:AppxPackageDir="$pkgDir" *> build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content build.log -ErrorAction SilentlyContinue |
+              Select-String -Pattern 'error|MSB[0-9]+' |
+              Select-Object -First 12 |
+              ForEach-Object { Write-Host ("::error::" + ($_.Line -replace '%','%25' -replace '\r','%0D' -replace '\n','%0A')) }
+            exit $code
+          }
+          Get-Content build.log -Tail 5
 
       - name: Check package output
         shell: pwsh
