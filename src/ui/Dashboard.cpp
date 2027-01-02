@@ -56,6 +56,13 @@ static const std::map<std::wstring, SystemInfo>& SystemTable()
         { L".chd", { L"PlayStation",    { L"pcsx_rearmed_libretro", L"swanstation_libretro" } } },
         { L".pbp", { L"PlayStation",    { L"pcsx_rearmed_libretro" } } },
         { L".zip", { L"Arcade",         { L"fbneo_libretro", L"mame2003_plus_libretro" } } },
+        // Nintendo 64: parallel_n64 uses the Angrylion software renderer.
+        // mupen64plus_next is left out: it imports opengl32.dll, which UWP
+        // cannot load. Use a core build from 2026-12-28 or later for Diddy
+        // Kong Racing (see docs/TROUBLESHOOTING.md).
+        { L".z64", { L"Nintendo 64",    { L"parallel_n64_libretro" } } },
+        { L".n64", { L"Nintendo 64",    { L"parallel_n64_libretro" } } },
+        { L".v64", { L"Nintendo 64",    { L"parallel_n64_libretro" } } },
     };
     return t;
 }

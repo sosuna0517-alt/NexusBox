@@ -16,7 +16,7 @@
 
 | Files | Location | Notes |
 |---|---|---|
-| Cores (`.dll`) | `cores/` in the repo, **before** CMake configure | Packaged into the app. NexusBox loads cores only from the package folder with `LoadPackagedLibrary`. UWP x64 builds only. |
+| Cores (`.dll`) | `cores/` in the repo, **before** CMake configure | Packaged into the app. NexusBox loads cores only from the package folder with `LoadPackagedLibrary`. x64 cores with UWP-safe imports only. |
 | ROMs | `LocalState\roms` or `D:\roms` .. `G:\roms` (USB) | Entered via Device Portal > File explorer > LocalAppData > NexusBox > LocalState > roms, or copied to a USB drive. Sub-folders up to 2 levels deep are scanned. |
 | BIOS files | `LocalState\system` | Shown in Settings. |
 | Saves and SRAM | `LocalState\saves\<GameTitle>\sram.nxs`, `state.slotN.nxs` | Written by the app. |
@@ -50,6 +50,11 @@ To install the CI package on a console in Dev Mode:
 2. Use Xbox Device Portal -> **Apps** -> **Add App** and select the `.appx` file.
    The console must trust the test certificate, or use Visual Studio Deploy.
 
+For the x64 package, the workflow first runs `tools/update-cores.ps1`. It
+downloads the core DLLs listed in `cores/cores.txt` from the libretro buildbot
+`windows/x86_64/latest` folder into `cores/`. The ARM64 package gets no
+downloaded cores, because the buildbot cores are x64 only.
+
 The package is signed with a temporary CI certificate. For a permanent install,
 deploy from Visual Studio or sign with your own certificate whose subject
 matches the manifest `Identity.Publisher`.
@@ -61,9 +66,12 @@ matches the manifest `Identity.Publisher`.
 
 ## Quick start
 
-1. Put UWP x64 libretro cores in `cores/` (see `cores/README.md`), e.g.
-   `snes9x_libretro.dll`, `fceumm_libretro.dll`, `mgba_libretro.dll`,
-   `gambatte_libretro.dll`, `genesis_plus_gx_libretro.dll`.
+1. Put x64 libretro cores in `cores/` (see `cores/README.md`). To download
+   the cores listed in `cores/cores.txt` automatically, run
+   `pwsh tools/update-cores.ps1` before the CMake configure step. For N64 this
+   gives `parallel_n64_libretro.dll` (Angrylion software RDP); use a core
+   build from 2026-12-28 or later for Diddy Kong Racing (see
+   docs/TROUBLESHOOTING.md).
 2. `cmake --preset win-x64` then open `build/win-x64/NexusBox.sln`, choose
    **x64 / Remote Machine**, enter the console IP, and deploy.
    (Re-run CMake whenever you add or remove a core so it is packaged.)

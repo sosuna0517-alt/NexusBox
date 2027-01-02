@@ -64,17 +64,44 @@ found, and every CMake compiler test fails at the manifest step.
 
 ## "Could not load core ... error 126" or "No core installed"
 
-- Cores must be UWP x64 builds placed in the package `cores/` folder. The app
-  cannot load DLLs from `D:\nexusbox\cores` or other external folders.
+- Cores must be x64 builds that load in a UWP package, placed in the package
+  `cores/` folder. The app cannot load DLLs from `D:\nexusbox\cores` or other
+  external folders. Run `pwsh tools/update-cores.ps1` to download the cores in
+  `cores/cores.txt`.
 - After adding a core DLL to `cores/`, re-run CMake configure so the file is
   added to the Visual Studio project, then rebuild and redeploy.
-- Desktop Windows cores will not load on Xbox.
+- Cores that import desktop-only DLLs (for example `opengl32.dll`,
+  `shell32.dll` or the VC++ runtime) will not load on Xbox.
 
 ## A core option change does nothing
 
 - Some cores read an option only at game start or after a reset. Change the
   option, then use **Reset game** in the in-game menu.
 - Values are saved to `LocalState\config\<core>.cfg`.
+
+## Diddy Kong Racing draws large broken triangles or flat color shapes
+
+- **Cause:** Diddy Kong Racing uses its own N64 graphics microcode (F3DDKR).
+  Old builds of the ParaLLEl N64 core (and its Angrylion software renderer)
+  draw this microcode wrong in the fast HLE RSP path. The picture breaks into
+  large triangles and color bands, mostly during the intro and transitions.
+  The libretro core fixed this on 2026-12-28 (F3DDKR triangle decode, near
+  plane clipping, texture coordinates and cull flag).
+- **Fix 1 (best): use a newer core build.** Run
+  `pwsh tools/update-cores.ps1`. It downloads the newest
+  `parallel_n64_libretro.dll` from the libretro buildbot into `cores/`.
+  Then re-run CMake configure, rebuild and redeploy. To do it by hand,
+  download `parallel_n64_libretro.dll.zip` from
+  `https://buildbot.libretro.com/nightly/windows/x86_64/latest/` and extract
+  the DLL into `cores/`. Use a build dated **2026-12-28 or later**.
+  (The RetroArch UWP `.7z` package does not contain core DLLs.)
+- **Fix 2 (no new core): switch the RSP plugin.** In game, press
+  **View + Menu**, open **Core options**, set **RSP Plugin** to **Cxd4** (or
+  **ParaLLEl** if listed). Then choose **Quit to library** and start the game
+  again. This uses accurate LLE emulation of the N64 signal processor. It can
+  be slower than **Auto** / **HLE**.
+- **Not a frontend fault:** NexusBox only uploads the frame the core sends.
+  The colors are correct and other N64 scenes draw cleanly.
 
 ## Box art does not show
 

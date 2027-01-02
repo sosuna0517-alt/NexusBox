@@ -40,7 +40,7 @@ endif()
 # provides state compression). The dashboard UI is built in C++ directly.
 
 file(GLOB NEXUSBOX_ASSETS ${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.png)
-# libretro cores (UWP x64 builds) placed in ./cores are packaged into the app.
+# libretro x64 cores placed in ./cores are packaged into the app.
 file(GLOB NEXUSBOX_CORES ${CMAKE_CURRENT_SOURCE_DIR}/cores/*.dll)
 set(NEXUSBOX_PACKAGE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/Package.appxmanifest
     ${NEXUSBOX_ASSETS} ${NEXUSBOX_CORES})
