@@ -54,7 +54,7 @@ void StorageManager::StartDeviceWatcher()
 {
     try
     {
-        m_watcher = DeviceInformation::CreateWatcher(DeviceClass::PortableStorageDevice());
+        m_watcher = DeviceInformation::CreateWatcher(DeviceClass::PortableStorageDevice);
         // Watcher events run on a thread-pool thread: only set a flag there.
         m_watcher.Added([this](DeviceWatcher const&, DeviceInformation const&)
         {
