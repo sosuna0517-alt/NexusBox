@@ -70,6 +70,7 @@ jobs:
           & $msbuild "build\${{ matrix.preset }}\NexusBox.vcxproj" `
             /p:Configuration=Release `
             /p:Platform=${{ matrix.platform }} `
+            /p:BuildProjectReferences=false `
             /p:AppxPackage=true `
             /p:GenerateAppxPackageOnBuild=true `
             /p:AppxPackageSigningEnabled=true `
