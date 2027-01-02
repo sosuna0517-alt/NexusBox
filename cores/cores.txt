@@ -1,0 +1,35 @@
+# Cores to download with tools/update-cores.ps1 (one name per line).
+#
+# The script fetches <name>_libretro.dll.zip from
+#   https://buildbot.libretro.com/nightly/windows/x86_64/latest
+# and writes cores/<name>_libretro.dll. The GitHub Actions build runs the
+# script before CMake configure, so these cores go into the .appx package.
+# Remove a line to leave that core out of the package.
+#
+# These cores import only DLLs that a UWP package can load
+# (kernel32, msvcrt, ws2_32):
+fceumm
+nestopia
+quicknes
+snes9x
+snes9x2010
+gambatte
+vba_next
+genesis_plus_gx
+picodrive
+mednafen_pce_fast
+mednafen_ngp
+mednafen_wswan
+stella2014
+stella
+pcsx_rearmed
+fbneo
+mame2003_plus
+# N64 (Angrylion software RDP). Builds from 2026-12-28 or later fix the
+# Diddy Kong Racing F3DDKR graphics fault. See docs/TROUBLESHOOTING.md.
+parallel_n64
+
+# Not listed because they do not load in a UWP package:
+#   mgba            (imports shell32.dll and shlwapi.dll)
+#   swanstation     (needs the VC++ runtime DLLs)
+#   mupen64plus_next (imports opengl32.dll)

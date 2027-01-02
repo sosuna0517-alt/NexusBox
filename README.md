@@ -11,7 +11,7 @@ A high-performance, fully native C++ emulator frontend and multi-core runtime fo
 | Rendering | D3D12 flip-discard swapchain at 1920x1080, V-synced present, hardware scaling (Bilinear / Integer / Nearest), optional tearing present when disabled |
 | Audio | XAudio2, lock-free SPSC ring buffer, low-latency stream flags |
 | Input | `Windows.Gaming.Input` polling thread, radial deadzones, triggers, positional controller mapping |
-| Cores | Libretro-compatible loader (`LoadPackagedLibrary`, UWP x64 cores in the package `cores` folder) |
+| Cores | Libretro-compatible loader (`LoadPackagedLibrary`, x64 software-rendered cores with UWP-safe imports in the package `cores` folder, e.g. `parallel_n64_libretro.dll` for N64) |
 | Core options | libretro variables (SET_VARIABLES, core options v1 and v2), saved per core to `LocalState\config\<core>.cfg`, editable in game |
 | States | LZ77-compressed (pure C++) save states, async SRAM auto-save, per-game folder `saves\<GameTitle>\` |
 | Library | Scans `LocalState\roms` and `D:`-`G:\roms` (USB), gamelist.xml / gamelist.json titles and box art, rescan on USB mount |
@@ -25,7 +25,7 @@ A high-performance, fully native C++ emulator frontend and multi-core runtime fo
 CMakeLists.txt                    # UWP-aware CMake (VS2022 / VS2026 generator)
 Package.appxmanifest              # capabilities: broadFileSystemAccess, extendedExecutionUnconstrained, removableStorage
 Assets/                           # app tile, splash and store images
-cores/                            # user-supplied UWP x64 libretro core DLLs (packaged by CMake)
+cores/                            # x64 libretro core DLLs: list in cores/cores.txt, DLLs not committed (packaged by CMake)
 src/
   App.h / App.cpp                 # WinRT lifecycle, suspend/resume, swapchain bootstrap
   CoreEngine.h / CoreEngine.cpp   # deterministic frame-rate emulation dispatch loop
@@ -47,8 +47,10 @@ src/
 
 1. Visual Studio 2022 (17.9+) with **Universal Windows Platform** workload and
    the Xbox One / Series X|S platform (Gaming SDK).
-2. Place UWP x64 libretro cores in `cores/` (see `cores/README.md`). They are
+2. Place x64 libretro cores in `cores/` (see `cores/README.md`). They are
    packaged into the app; the app loads cores only from its package folder.
+   To download the current cores listed in `cores/cores.txt` automatically, run
+   `pwsh tools/update-cores.ps1`.
 3. `cmake --preset win-x64` (VS 2026; VS 2022 fallback: `--preset win-x64-vs2022`)
    then `cmake --build --preset win-x64 --config Release`. ARM64: preset `win-arm64`.
    The generated solution is `build\win-x64\NexusBox.sln` (re-run CMake after
@@ -60,5 +62,8 @@ src/
 
 ## Legal note
 
-NexusBox ships **no cores, no BIOS, no copyrighted content**. Users supply their
-own libretro cores and legally-obtained ROMs. See `docs/LEGAL.md`.
+The NexusBox source repository ships **no cores, no BIOS, no copyrighted
+content**. The CI workflow downloads the open-source cores listed in
+`cores/cores.txt` from the libretro buildbot into the `.appx` package; remove
+names there to leave cores out. Users supply their own ROMs. See
+`docs/LEGAL.md`.

@@ -34,6 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Download the newest core DLLs listed in cores/cores.txt. The cores are
+      # x64 only, so the ARM64 package does not get them.
+      - name: Update cores from libretro buildbot
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        run: ./tools/update-cores.ps1
+
       - name: Configure (Visual Studio generator, UWP)
         run: cmake --preset ${{ matrix.preset }}
 

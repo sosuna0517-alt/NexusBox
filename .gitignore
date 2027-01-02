@@ -28,6 +28,7 @@ obj/
 *.dll
 cores/*
 !cores/README.md
+!cores/cores.txt
 roms/
 system/
 saves/
